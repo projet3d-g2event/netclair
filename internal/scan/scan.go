@@ -66,6 +66,7 @@ type scanner struct {
 	threats  map[string]string // antivirus answers, by lower-case path
 	avStop   time.Time         // when to stop asking the antivirus
 	avClosed bool
+	avProbed bool // it answered about a program of Windows after a failure
 }
 
 // Run scans the machine.
@@ -248,12 +249,18 @@ func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
 		if !complete {
 			why = strings.TrimSpace("La ligne de commande est anormalement longue et n'a été vérifiée qu'en partie. " + why)
 		}
+		var failed error // one per command line, which can have many candidates
 		for _, p := range paths {
-			if threat := s.threat(p); threat != "" {
+			threat, err := s.threat(p)
+			if threat != "" {
 				why = strings.TrimSpace("Microsoft Defender y voit " + threat + ". " + why)
 				break
 			}
+			if failed == nil {
+				failed = err
+			}
 		}
+		s.fail(failed)
 	}
 	if why != "" {
 		f.Level, f.Advice = Check, why
@@ -297,11 +304,12 @@ func programPaths(cmd string) (out []string, complete bool) {
 			text = text[:prefix+n]
 		}
 		ends := []int{len(text)}
-		for _, x := range reExtension.FindAllStringIndex(text, maxPaths) {
+		for _, x := range reExtension.FindAllStringIndex(text, -1) {
 			ends = append(ends, x[1])
 		}
-		for n := prefix; n < len(text) && len(ends) <= maxPaths; n++ {
-			if strings.IndexByte(" \t,;=&()'", text[n]) >= 0 {
+		for n := prefix; n < len(text); n++ {
+			// After a blank, the path would be the same as the one before.
+			if strings.IndexByte(" \t,;=&()'", text[n]) >= 0 && text[n-1] != ' ' && text[n-1] != '\t' {
 				ends = append(ends, n)
 			}
 		}
@@ -351,26 +359,28 @@ func (s *scanner) antivirusReady() bool {
 	return !s.avClosed
 }
 
-// threat asks the antivirus about a file. What could not be checked is always
-// reported.
-func (s *scanner) threat(path string) string {
+// threat asks the antivirus about a file. It reports an antivirus that does not
+// work, and returns an error for a file that could not be checked.
+func (s *scanner) threat(path string) (string, error) {
 	key := winpath.LowerASCII(path)
 	if t, ok := s.threats[key]; ok || s.system(path) || !s.antivirusReady() {
-		return t
+		return t, nil
 	}
 	t, err := s.sys.Antivirus(path)
 	s.threats[key] = t
 	if err == nil || errors.Is(err, sysapi.ErrNotExist) {
-		return t
+		return t, nil
 	}
 	// One file must not be able to stop the checks of the others: see whether
 	// the antivirus still answers about a program of Windows.
-	if _, e := s.sys.Antivirus(winpath.Join(s.sys.Env.Windows, "explorer.exe")); e != nil && !errors.Is(e, sysapi.ErrNotExist) {
-		s.closeAntivirus("impossible, par exemple parce qu'un autre antivirus le remplace. " + e.Error())
-		return ""
+	if !s.avProbed {
+		if _, e := s.sys.Antivirus(winpath.Join(s.sys.Env.Windows, "explorer.exe")); e != nil && !errors.Is(e, sysapi.ErrNotExist) {
+			s.closeAntivirus("impossible, par exemple parce qu'un autre antivirus le remplace. " + e.Error())
+			return "", nil
+		}
+		s.avProbed = true
 	}
-	s.rep.Errors = append(s.rep.Errors, "Non vérifié par Microsoft Defender : "+path+" : "+err.Error())
-	return ""
+	return "", fmt.Errorf("Non vérifié par Microsoft Defender : %s : %w", path, err)
 }
 
 // downloads reports the installers that the antivirus knows. It runs last: it
@@ -386,7 +396,9 @@ func (s *scanner) downloads() {
 			continue
 		}
 		path := winpath.Join(dir, e.Name)
-		if threat := s.threat(path); threat != "" {
+		threat, err := s.threat(path)
+		s.fail(err)
+		if threat != "" {
 			s.add(Finding{Category: "Téléchargements", Level: Check, Title: "Fichier signalé : " + e.Name, Detail: path,
 				Advice: "Microsoft Defender y voit " + threat + ". Ne l'ouvrez pas, et supprimez-le si vous n'en avez pas besoin."})
 		}

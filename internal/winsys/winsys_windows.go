@@ -622,7 +622,11 @@ func defender(programFiles string) func(string) (string, error) {
 			return "", fmt.Errorf("%s : %w", p, sysapi.ErrNotExist)
 		}
 		i, err := os.Stat(p)
-		if err != nil {
+		switch {
+		case errors.Is(err, windows.ERROR_INVALID_NAME), errors.Is(err, windows.ERROR_BAD_PATHNAME), errors.Is(err, windows.ERROR_FILENAME_EXCED_RANGE):
+			// Windows cannot start a file with such a name either.
+			return "", fmt.Errorf("%s : %w", p, sysapi.ErrNotExist)
+		case err != nil:
 			return "", wrap(p, err) // a file that exists but cannot be read is an error
 		}
 		if !i.Mode().IsRegular() {

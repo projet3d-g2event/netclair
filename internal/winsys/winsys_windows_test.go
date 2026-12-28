@@ -274,6 +274,11 @@ func TestDefender(t *testing.T) {
 	if _, err := scan(bad + "x"); !errors.Is(err, sysapi.ErrNotExist) {
 		t.Errorf("fichier absent : %v", err)
 	}
+	for _, name := range []string{strings.Repeat("a", 300) + ".exe", strings.Repeat("a ", 9000), "a\tb.exe", strings.Repeat(`a\`, 20000) + "b.exe"} {
+		if _, err := scan(filepath.Join(dir, name)); !errors.Is(err, sysapi.ErrNotExist) {
+			t.Errorf("nom impossible %.20q : %.200v", name, err)
+		}
+	}
 	for out, want := range map[string]string{
 		"Threat                  : PUA:Win32/InstallCore\r\n": "PUA:Win32/InstallCore",
 		"    file                : D:\\x\\a.exe\r\n":          "",

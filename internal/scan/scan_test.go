@@ -1,6 +1,7 @@
 package scan_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -224,9 +225,36 @@ func TestHugeCommandLine(t *testing.T) {
 	if d := time.Since(start); d > 20*time.Second {
 		t.Errorf("trop lent : %s", d)
 	}
+	const dat = `C:\X\evil.dat`
+	if rep := runWith(t, dat, `C:\X\a`+strings.Repeat(" ", 5000)+`b\..\evil.dat -k`); len(rep.Findings) != 1 || !strings.Contains(rep.Findings[0].Advice, badThreat) {
+		t.Errorf("programme caché derrière des espaces : %+v", rep.Findings)
+	}
 	args := strings.Repeat(" --option=valeur", 100)
 	if rep := runWith(t, bad, `"C:\Program Files\Bon\bon.exe"`+args); len(rep.Findings) != 0 {
 		t.Errorf("ligne ordinaire signalée : %+v", rep.Findings)
+	}
+}
+
+// Many candidates that fail give one error, and one check that the antivirus
+// still works.
+func TestAntivirusFailsOften(t *testing.T) {
+	_, sys := fake.New()
+	probes := 0
+	sys.Antivirus = func(p string) (string, error) {
+		if strings.HasSuffix(p, "explorer.exe") {
+			probes++
+			return "", nil
+		}
+		return "", errors.New("accès refusé (test)")
+	}
+	for _, name := range []string{"x", "y"} {
+		k := sysapi.Key{Path: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, View: 64}
+		if err := sys.Reg.SetValue(k, sysapi.StringValue(name, `C:\`+name+` a b c d.exe -k`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rep := scan.Run(sys, rules.Default()); probes != 1 || len(rep.Errors) != 2 {
+		t.Errorf("%d contrôle(s), erreurs : %v", probes, rep.Errors)
 	}
 }
 
