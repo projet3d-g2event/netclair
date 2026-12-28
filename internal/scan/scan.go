@@ -243,10 +243,16 @@ func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
 		s.addFamily(fam, f)
 		return
 	}
-	for _, p := range programPaths(cmd) {
-		if threat := s.threat(p); threat != "" {
-			why = strings.TrimSpace("Microsoft Defender y voit " + threat + ". " + why)
-			break
+	if s.antivirusReady() {
+		paths, complete := programPaths(cmd)
+		if !complete {
+			why = strings.TrimSpace("La ligne de commande est anormalement longue et n'a été vérifiée qu'en partie. " + why)
+		}
+		for _, p := range paths {
+			if threat := s.threat(p); threat != "" {
+				why = strings.TrimSpace("Microsoft Defender y voit " + threat + ". " + why)
+				break
+			}
 		}
 	}
 	if why != "" {
@@ -260,45 +266,65 @@ var (
 	reExtension = regexp.MustCompile(`(?i)\.(?:exe|dll|com|scr|pif|bat|cmd|vbs|vbe|js|jse|wsf|ps1|hta|msi)\b`)
 )
 
-// programPaths returns every path that a command line may start or load. An
-// unquoted path with spaces is ambiguous, and a folder can be named x.com, so
-// it gives all the candidates: those that do not exist are ignored later.
-func programPaths(cmd string) []string {
+// Limits of programPaths. Windows does not accept longer command lines, and an
+// ordinary one gives a few dozen paths.
+const (
+	maxCommand = 32768
+	maxPaths   = 2000
+)
+
+// programPaths returns every path that a command line may start or load. A path
+// with spaces is ambiguous, Windows starts a program whatever its extension, and
+// a folder can be named x.com. So it gives all the candidates: those that do
+// not exist are ignored later. complete is false when a limit was reached.
+func programPaths(cmd string) (out []string, complete bool) {
+	complete = len(cmd) <= maxCommand
+	if !complete {
+		cmd = cmd[:maxCommand]
+	}
 	cmd = strings.ReplaceAll(cmd, "/", `\`)
-	var out []string
+	seen := map[string]bool{}
 	add := func(p string) {
-		if p = strings.TrimSpace(p); p != "" && !contains(out, p) {
+		p = strings.TrimSpace(p)
+		if key := winpath.LowerASCII(p); p != "" && !seen[key] {
+			seen[key] = true
 			out = append(out, p)
 		}
 	}
 	for _, at := range rePathStart.FindAllStringIndex(cmd, -1) {
-		text, quoted := cmd[at[0]:], at[0] > 0 && cmd[at[0]-1] == '"'
-		prefix := at[1] - at[0]
+		text, prefix := cmd[at[0]:], at[1]-at[0]
 		if n := strings.IndexAny(text[prefix:], `"<>|?*:`); n >= 0 {
 			text = text[:prefix+n]
 		}
-		for _, x := range reExtension.FindAllStringIndex(text, -1) {
-			add(text[:x[1]])
+		ends := []int{len(text)}
+		for _, x := range reExtension.FindAllStringIndex(text, maxPaths) {
+			ends = append(ends, x[1])
 		}
-		// Windows starts a program whatever its extension, and adds .exe to a
-		// name without one.
-		first := text
-		if !quoted {
-			first, _, _ = strings.Cut(text, " ")
+		for n := prefix; n < len(text) && len(ends) <= maxPaths; n++ {
+			if strings.IndexByte(" \t,;=&()'", text[n]) >= 0 {
+				ends = append(ends, n)
+			}
 		}
-		if add(first); winpath.Ext(first) == "" {
-			add(first + ".exe")
+		for _, n := range ends {
+			if len(out) >= maxPaths {
+				return out, false
+			}
+			add(text[:n])
+			if winpath.Ext(text[:n]) == "" {
+				add(text[:n] + ".exe") // as Windows does
+			}
 		}
 	}
-	return out
+	return out, complete
 }
 
 // system reports whether path is directly in a folder where only Windows and
 // administrators can write. Subfolders do not count: some are open to all. A
-// path that is not in its simplest form does not count either.
+// path that is not in its simplest form, or that holds a variable, does not
+// count either.
 func (s *scanner) system(path string) bool {
 	dir := winpath.Dir(path)
-	return path == winpath.Clean(path) &&
+	return path == winpath.Clean(path) && !strings.Contains(path, "%") &&
 		(winpath.Same(dir, winpath.Join(s.sys.Env.Windows, "System32")) || winpath.Same(dir, winpath.Join(s.sys.Env.Windows, "SysWOW64")))
 }
 
@@ -310,22 +336,27 @@ func (s *scanner) closeAntivirus(why string) {
 	s.rep.Warnings = append(s.rep.Warnings, "Vérification par Microsoft Defender "+why)
 }
 
+// antivirusReady reports whether the antivirus can still be asked. It tells
+// the user the first time that it cannot.
+func (s *scanner) antivirusReady() bool {
+	switch {
+	case s.avClosed:
+	case s.sys.Antivirus == nil:
+		s.closeAntivirus("non disponible.")
+	case s.avStop.IsZero():
+		s.avStop = time.Now().Add(antivirusTime)
+	case time.Now().After(s.avStop):
+		s.closeAntivirus("incomplète : elle prenait trop de temps.")
+	}
+	return !s.avClosed
+}
+
 // threat asks the antivirus about a file. What could not be checked is always
 // reported.
 func (s *scanner) threat(path string) string {
-	key := strings.ToLower(path)
-	if t, ok := s.threats[key]; ok || s.avClosed || s.system(path) {
+	key := winpath.LowerASCII(path)
+	if t, ok := s.threats[key]; ok || s.system(path) || !s.antivirusReady() {
 		return t
-	}
-	if s.sys.Antivirus == nil {
-		s.closeAntivirus("non disponible.")
-		return ""
-	}
-	if s.avStop.IsZero() {
-		s.avStop = time.Now().Add(antivirusTime)
-	} else if time.Now().After(s.avStop) {
-		s.closeAntivirus("incomplète : elle prenait trop de temps.")
-		return ""
 	}
 	t, err := s.sys.Antivirus(path)
 	s.threats[key] = t
@@ -383,7 +414,7 @@ func (s *scanner) services() {
 		if s.inTemp(sv.Binary) {
 			why = "Ce service s'exécute depuis un dossier temporaire."
 		}
-		s.judge(f, fam, sv.Binary, why)
+		s.judge(f, fam, sv.Binary+`" "`+sv.Command, why) // a quote ends a path
 	}
 }
 

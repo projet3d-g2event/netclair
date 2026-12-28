@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"netclair/internal/fake"
 	"netclair/internal/rules"
@@ -168,6 +169,64 @@ func TestProgramOfCommandLine(t *testing.T) {
 		if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != 1 || !strings.Contains(rep.Findings[0].Advice, "PUA:Win32/Essai") {
 			t.Errorf("%s : %+v", cmd, rep.Findings)
 		}
+	}
+}
+
+const badThreat = "PUA:Win32/Essai"
+
+// runWith scans a machine that starts cmd and where bad is a known threat.
+func runWith(t *testing.T, bad, cmd string) *scan.Report {
+	t.Helper()
+	m, sys := fake.New()
+	m.AddFile(bad, "x")
+	m.Threats[strings.ToLower(bad)] = badThreat
+	k := sysapi.Key{Path: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, View: 64}
+	if err := sys.Reg.SetValue(k, sysapi.StringValue("x", cmd)); err != nil {
+		t.Fatal(err)
+	}
+	return scan.Run(sys, rules.Default())
+}
+
+// A program can have any extension, or a name close to another one.
+func TestUnusualPrograms(t *testing.T) {
+	const dat = `C:\Program Files\X Y\evil.dat`
+	for _, c := range [][2]string{
+		{dat, dat}, {dat, dat + " -k x y"}, {dat, `cmd.exe /c "` + dat + ` -k"`},
+		{dat, `rundll32.exe ` + dat + `,Entry`},
+		{`C:\X\s.exe`, "C:\\X\\\u017f.exe C:\\X\\s.exe"},
+		{`C:\Windows\System32\%V%.exe`, `C:\Windows\System32\%V%.exe`},
+	} {
+		if rep := runWith(t, c[0], c[1]); len(rep.Findings) != 1 || !strings.Contains(rep.Findings[0].Advice, badThreat) {
+			t.Errorf("%s : %+v", c[1], rep.Findings)
+		}
+	}
+
+	m, sys := fake.New()
+	m.AddFile(dat, "x")
+	m.Threats[strings.ToLower(dat)] = badThreat
+	m.AddService(sysapi.Service{Name: "Essai", Binary: `C:\Program`, Command: dat + " -k", Start: sysapi.StartAuto})
+	m.AddFile(`C:\Windows\System32\Tasks\Essai`, `<Task><Actions><Exec><Command>`+dat+`</Command><Arguments>-k</Arguments></Exec></Actions></Task>`)
+	if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != 2 {
+		t.Errorf("service et tâche : %+v", rep.Findings)
+	}
+}
+
+// A huge command line is reported and does not slow the scan down.
+func TestHugeCommandLine(t *testing.T) {
+	const bad = `C:\X\evil.exe`
+	start := time.Now()
+	for _, junk := range []string{strings.Repeat(`%a%\b.exe `, 100000), strings.Repeat(`C:\a b.exe `, 100000), `C:\` + strings.Repeat("a ", 500000)} {
+		rep := runWith(t, bad, junk+bad)
+		if len(rep.Findings) != 1 || !strings.Contains(rep.Findings[0].Advice, "anormalement longue") {
+			t.Errorf("%.20s : %d résultat(s)", junk, len(rep.Findings))
+		}
+	}
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("trop lent : %s", d)
+	}
+	args := strings.Repeat(" --option=valeur", 100)
+	if rep := runWith(t, bad, `"C:\Program Files\Bon\bon.exe"`+args); len(rep.Findings) != 0 {
+		t.Errorf("ligne ordinaire signalée : %+v", rep.Findings)
 	}
 }
 

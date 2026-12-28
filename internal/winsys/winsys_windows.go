@@ -471,7 +471,7 @@ func (services) List() ([]sysapi.Service, error) {
 		if typ&windows.SERVICE_WIN32 == 0 || image == "" {
 			continue // a driver, or not a service
 		}
-		s := sysapi.Service{Name: name, Display: get(k, "DisplayName"), Binary: executable(image), Start: start}
+		s := sysapi.Service{Name: name, Display: get(k, "DisplayName"), Binary: executable(image), Command: image, Start: start}
 		if strings.EqualFold(winpath.Base(s.Binary), "svchost.exe") {
 			dll := get(k.Sub("Parameters"), "ServiceDll")
 			if dll == "" {

@@ -143,6 +143,7 @@ type Service struct {
 	Name    string
 	Display string
 	Binary  string // executable, or DLL for a svchost service
+	Command string // full command line, when known
 	Start   uint32
 	Running bool
 }
