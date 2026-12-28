@@ -12,7 +12,7 @@ func TestFromKernel(t *testing.T) {
 			t.Errorf("%q : %q, attendu %q", in, got, want)
 		}
 	}
-	if Same(`C:\a\app.`, `C:\a\app`) || !Same(`C:\A\App`, `c:/a/app`) {
+	if Same(`C:\a\app.`, `C:\a\app`) || Same("C:\\tool\u017f", `C:\tools`) || Same("C:\\\u212aey", `C:\key`) || !Same(`C:\A\App`, `c:/a/app`) {
 		t.Error("comparaison")
 	}
 }

@@ -46,7 +46,8 @@ type held struct{ h windows.Handle }
 
 // hold opens path and checks that it contains exactly want. It refuses a path
 // that goes through a link: only the real folders are kept from being renamed,
-// so a link above them could still be changed. The handle is not
+// so a link above them could still be changed. path must be exactly as Locate
+// writes it. The handle is not
 // closed by the garbage collector: it lasts until close or the process exit.
 func hold(path string, want []byte) (*held, error) {
 	p, err := windows.UTF16PtrFromString(path)
@@ -58,7 +59,7 @@ func hold(path string, want []byte) (*held, error) {
 	if err != nil {
 		return nil, err
 	}
-	if real, err := finalPath(h); err != nil || !winpath.Same(real, path) {
+	if real, err := finalPath(h); err != nil || real != path {
 		windows.CloseHandle(h)
 		return nil, errors.Join(errors.New("le dossier du programme passe par un lien"), err)
 	}

@@ -44,7 +44,19 @@ func FromKernel(p string) string {
 }
 
 // Same compares a path given by FromKernel with p, without cleaning the former.
-func Same(real, p string) bool { return strings.EqualFold(real, Clean(p)) }
+// Only ASCII letters may differ in case: Unicode folding equates letters that
+// Windows tells apart, such as the long s and s.
+func Same(real, p string) bool { return lowerASCII(real) == lowerASCII(Clean(p)) }
+
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
 
 // Join joins components and cleans the result.
 func Join(parts ...string) string { return Clean(strings.Join(parts, `\`)) }
