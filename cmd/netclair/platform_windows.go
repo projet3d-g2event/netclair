@@ -62,10 +62,15 @@ func fatal(msg string) {
 	windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONERROR)
 }
 
-func showWindow(addr, dir string) error {
+func showWindow(addr string) error {
 	if v, err := webviewloader.GetInstalledVersion(); err != nil || v == "" {
 		return errors.New("Microsoft Edge WebView2 est absent de ce PC. Installez-le depuis le site de Microsoft, ou utilisez NetClair en ligne de commande : netclair scan")
 	}
+	dir, remove, err := winsys.BrowserDir()
+	if err != nil {
+		return err
+	}
+	defer remove()
 	hideConsole()
 	log.SetFlags(0)
 	log.SetOutput(boxWriter{})

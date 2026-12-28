@@ -20,7 +20,6 @@ import (
 	"netclair/internal/scan"
 	"netclair/internal/ui"
 	"netclair/internal/update"
-	"netclair/internal/winpath"
 )
 
 // Set at build time, see the Makefile.
@@ -146,13 +145,7 @@ func window(noUpdate, demo bool) error {
 			}
 		}()
 	}
-	dir := winpath.Join(a.Sys.Env.DataDir(), "WebView2")
-	if demo { // the demo must leave the real folder alone
-		if dir, err = os.MkdirTemp("", "netclair-demo"); err != nil {
-			return err
-		}
-	}
-	return showWindow(addr, dir)
+	return showWindow(addr)
 }
 
 func command(name string, args []string) error {

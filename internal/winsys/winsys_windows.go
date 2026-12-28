@@ -3,6 +3,7 @@ package winsys
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -82,36 +83,105 @@ func inDomain() bool {
 	return status == windows.NetSetupDomainName
 }
 
-// otherUser reports whether the desktop belongs to another account, as when
-// UAC asked for an administrator's password.
-func otherUser() (bool, error) {
+// desktopUser returns the account of the desktop, or nil without a desktop.
+func desktopUser() (*windows.SID, error) {
 	shell := windows.GetShellWindow()
 	if shell == 0 {
-		return false, nil // no desktop
+		return nil, nil
 	}
 	var pid uint32
 	if _, err := windows.GetWindowThreadProcessId(shell, &pid); err != nil {
-		return false, err
+		return nil, err
 	}
 	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer windows.CloseHandle(p)
 	var t windows.Token
 	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &t); err != nil {
-		return false, err
+		return nil, err
 	}
 	defer t.Close()
-	desktop, err := t.GetTokenUser()
+	u, err := t.GetTokenUser()
 	if err != nil {
+		return nil, err
+	}
+	return u.User.Sid.Copy()
+}
+
+// otherUser reports whether the desktop belongs to another account, as when
+// UAC asked for an administrator's password.
+func otherUser() (bool, error) {
+	desktop, err := desktopUser()
+	if err != nil || desktop == nil {
 		return false, err
 	}
 	me, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return false, err
 	}
-	return !desktop.User.Sid.Equals(me.User.Sid), nil
+	return !desktop.Equals(me.User.Sid), nil
+}
+
+const browserPrefix = "NetClair-WebView2-"
+
+// BrowserDir creates a folder for the data of the WebView2 browser, and returns
+// a function that deletes it. WebView2 can start its browser without the rights
+// of an administrator, so the user needs access: a SecureDir does not work.
+// Nothing in this folder may be trusted. It is new each time, with a name that
+// nobody can prepare in advance, and apart from the folder of the program.
+func BrowserDir() (dir string, remove func(), err error) {
+	base, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		return "", nil, err
+	}
+	old, _ := filepath.Glob(filepath.Join(base, browserPrefix+"*"))
+	for _, p := range append(old, filepath.Join(base, "NetClair", "WebView2")) { // the second one is from 1.1.4 and before
+		removeUnused(p)
+	}
+
+	me, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", nil, err
+	}
+	sddl := "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + me.User.Sid.String() + ")"
+	if desktop, err := desktopUser(); err == nil && desktop != nil && !desktop.Equals(me.User.Sid) {
+		sddl += "(A;OICI;FA;;;" + desktop.String() + ")"
+	}
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return "", nil, err
+	}
+	sa := &windows.SecurityAttributes{SecurityDescriptor: sd}
+	sa.Length = uint32(unsafe.Sizeof(*sa))
+	dir = filepath.Join(base, browserPrefix+rand.Text())
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := windows.CreateDirectory(p, sa); err != nil { // fails if it exists
+		return "", nil, wrap(dir, err)
+	}
+	return dir, func() {
+		// The browser ends a little after its window.
+		for range 20 {
+			if removeUnused(dir) {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}, nil
+}
+
+// removeUnused deletes a folder unless a program uses it: Windows then refuses
+// to rename it.
+func removeUnused(dir string) bool {
+	gone := filepath.Join(filepath.Dir(dir), browserPrefix+rand.Text())
+	if err := os.Rename(dir, gone); err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return os.RemoveAll(gone) == nil
 }
 
 // SecureDir creates a folder that only administrators can use. The quarantine

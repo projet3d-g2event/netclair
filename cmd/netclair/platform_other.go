@@ -31,7 +31,7 @@ func fatal(msg string) {
 	os.Exit(1)
 }
 
-func showWindow(addr, _ string) error {
+func showWindow(addr string) error {
 	fmt.Println("Interface :", addr)
 	select {}
 }
