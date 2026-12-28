@@ -247,14 +247,23 @@ func TestAntivirusFailsOften(t *testing.T) {
 		}
 		return "", errors.New("accès refusé (test)")
 	}
-	for _, name := range []string{"x", "y"} {
+	for name, file := range map[string]string{"x": "x", "y": "y", "z": "x"} {
 		k := sysapi.Key{Path: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, View: 64}
-		if err := sys.Reg.SetValue(k, sysapi.StringValue(name, `C:\`+name+` a b c d.exe -k`)); err != nil {
+		if err := sys.Reg.SetValue(k, sysapi.StringValue(name, `C:\`+file+` a b c d.exe -k`)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if rep := scan.Run(sys, rules.Default()); probes != 1 || len(rep.Errors) != 2 {
-		t.Errorf("%d contrôle(s), erreurs : %v", probes, rep.Errors)
+	rep := scan.Run(sys, rules.Default())
+	if probes != 1 || len(rep.Errors) != 3 {
+		t.Fatalf("%d contrôle(s), erreurs : %v", probes, rep.Errors)
+	}
+	// Every entry is named, even when its file already failed for another one.
+	for _, name := range []string{"x", "y", "z"} {
+		if !slices.ContainsFunc(rep.Errors, func(e string) bool {
+			return strings.HasPrefix(e, "Lancé au démarrage : "+name+" : ") && strings.Contains(e, "autres chemins")
+		}) {
+			t.Errorf("%s non signalé : %v", name, rep.Errors)
+		}
 	}
 }
 

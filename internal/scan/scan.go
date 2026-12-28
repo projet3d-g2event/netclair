@@ -63,7 +63,7 @@ type scanner struct {
 	rep   *Report
 	seen  map[string]bool
 
-	threats  map[string]string // antivirus answers, by lower-case path
+	threats  map[string]answer // antivirus answers, by lower-case path
 	avStop   time.Time         // when to stop asking the antivirus
 	avClosed bool
 	avProbed bool // it answered about a program of Windows after a failure
@@ -71,7 +71,7 @@ type scanner struct {
 
 // Run scans the machine.
 func Run(sys *sysapi.System, set *rules.Set) *Report {
-	s := &scanner{sys: sys, rules: set, seen: map[string]bool{}, threats: map[string]string{}, rep: &Report{
+	s := &scanner{sys: sys, rules: set, seen: map[string]bool{}, threats: map[string]answer{}, rep: &Report{
 		Date: time.Now(), RulesVersion: set.Version,
 		Findings: []Finding{}, Errors: []string{}, Warnings: append([]string{}, sys.Env.Warnings...),
 	}}
@@ -249,7 +249,9 @@ func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
 		if !complete {
 			why = strings.TrimSpace("La ligne de commande est anormalement longue et n'a été vérifiée qu'en partie. " + why)
 		}
-		var failed error // one per command line, which can have many candidates
+		// One error per command line, which can have many candidates.
+		var failed error
+		others := 0
 		for _, p := range paths {
 			threat, err := s.threat(p)
 			if threat != "" {
@@ -258,9 +260,17 @@ func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
 			}
 			if failed == nil {
 				failed = err
+			} else if err != nil {
+				others++
 			}
 		}
-		s.fail(failed)
+		if failed != nil {
+			failed = fmt.Errorf("%s : %w", f.Title, failed)
+			if others > 0 {
+				failed = fmt.Errorf("%w (et %d autres chemins possibles de cette ligne de commande)", failed, others)
+			}
+			s.fail(failed)
+		}
 	}
 	if why != "" {
 		f.Level, f.Advice = Check, why
@@ -359,15 +369,21 @@ func (s *scanner) antivirusReady() bool {
 	return !s.avClosed
 }
 
+// answer is what the antivirus said about a file, or why it could not.
+type answer struct {
+	threat string
+	err    error
+}
+
 // threat asks the antivirus about a file. It reports an antivirus that does not
 // work, and returns an error for a file that could not be checked.
 func (s *scanner) threat(path string) (string, error) {
 	key := winpath.LowerASCII(path)
-	if t, ok := s.threats[key]; ok || s.system(path) || !s.antivirusReady() {
-		return t, nil
+	if a, ok := s.threats[key]; ok || s.system(path) || !s.antivirusReady() {
+		return a.threat, a.err
 	}
 	t, err := s.sys.Antivirus(path)
-	s.threats[key] = t
+	s.threats[key] = answer{threat: t}
 	if err == nil || errors.Is(err, sysapi.ErrNotExist) {
 		return t, nil
 	}
@@ -380,7 +396,9 @@ func (s *scanner) threat(path string) (string, error) {
 		}
 		s.avProbed = true
 	}
-	return "", fmt.Errorf("Non vérifié par Microsoft Defender : %s : %w", path, err)
+	err = fmt.Errorf("non vérifié par Microsoft Defender : %s : %w", path, err)
+	s.threats[key] = answer{err: err}
+	return "", err
 }
 
 // downloads reports the installers that the antivirus knows. It runs last: it
