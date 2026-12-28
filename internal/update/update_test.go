@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -157,6 +158,10 @@ func TestReplace(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "NetClair.exe")
 	read := func() string { b, _ := os.ReadFile(exe); return string(b) }
 	os.WriteFile(exe, []byte("v1"), 0o755)
+	exe, err := Locate(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ok := func(string) error { return nil }
 
 	if _, err := Replace(exe, []byte("cassé"), func(string) error { return errors.New("plantage") }); err == nil || read() != "v1" {
@@ -190,6 +195,29 @@ func TestReplace(t *testing.T) {
 	Cleanup(exe)
 	if files, _ := os.ReadDir(filepath.Dir(exe)); len(files) != 1 || read() != "v3" {
 		t.Errorf("fichiers restants : %v", files)
+	}
+}
+
+// The program folder must not be reached through a junction: it could be
+// pointed at another program between the check and the start.
+func TestReplaceThroughJunction(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("jonctions Windows")
+	}
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "cible"), filepath.Join(dir, "lien")
+	os.Mkdir(target, 0o755)
+	os.WriteFile(filepath.Join(target, "NetClair.exe"), []byte("v1"), 0o755)
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink : %v %s", err, out)
+	}
+	tested := false
+	_, err := Replace(filepath.Join(link, "NetClair.exe"), []byte("v2"), func(string) error { tested = true; return nil })
+	if err == nil || tested {
+		t.Errorf("mise à jour à travers une jonction : %v, programme lancé : %v", err, tested)
+	}
+	if list, _ := os.ReadDir(target); len(list) != 1 {
+		t.Errorf("fichiers restants : %v", list)
 	}
 }
 

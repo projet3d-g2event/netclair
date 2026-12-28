@@ -261,6 +261,17 @@ func (files) Edit(p string, change func([]byte) ([]byte, error)) (err error) {
 	if !i.Mode().IsRegular() {
 		return errors.New("n'est pas un fichier ordinaire")
 	}
+	// Checked on the open file, before anything is changed and again on the
+	// handle used to write.
+	r, err := d.Open(name)
+	if err != nil {
+		return err
+	}
+	err = singleLink(r, p)
+	r.Close()
+	if err != nil {
+		return err
+	}
 	if i.Mode()&0o200 == 0 { // read-only, as the hosts file often is
 		if err := d.Chmod(name, 0o666); err != nil {
 			return err
@@ -272,6 +283,9 @@ func (files) Edit(p string, change func([]byte) ([]byte, error)) (err error) {
 		return err
 	}
 	defer f.Close()
+	if err := singleLink(f, p); err != nil {
+		return err
+	}
 	old, err := io.ReadAll(f)
 	if err != nil {
 		return err
@@ -289,6 +303,27 @@ func (files) Edit(p string, change func([]byte) ([]byte, error)) (err error) {
 	}
 	if err := write(data); err != nil {
 		return errors.Join(err, write(old))
+	}
+	return nil
+}
+
+// singleLink refuses a file that has another name elsewhere: writing to it
+// would change that other file too. Windows itself uses such links, in folders
+// that only administrators can write to.
+func singleLink(f *os.File, p string) error {
+	windir, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		return err
+	}
+	if winpath.Within(windir, p) {
+		return nil
+	}
+	var i windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &i); err != nil {
+		return err
+	}
+	if i.NumberOfLinks != 1 {
+		return errors.New("lié à un autre fichier")
 	}
 	return nil
 }

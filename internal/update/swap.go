@@ -22,6 +22,7 @@ func sibling(exe, tag string) string {
 // NetClair runs elevated, often from a folder that any program of the user can
 // write to. The new file is therefore held from the check of its content until
 // release is called, so that nothing can take its place before it is started.
+// exe must come from Locate.
 func Replace(exe string, content []byte, test func(path string) error) (release func(), err error) {
 	next, old := sibling(exe, "new"), sibling(exe, "old")
 	if err := os.Remove(next); err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -6,13 +6,47 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"netclair/internal/winpath"
 )
+
+// Locate returns the path of a file without any link. Replace needs such a
+// path: a link could be pointed elsewhere between two steps.
+func Locate(path string) (string, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	h, err := windows.CreateFile(p, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(h)
+	return finalPath(h)
+}
+
+func finalPath(h windows.Handle) (string, error) {
+	buf := make([]uint16, 512)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
+		if err != nil {
+			return "", err
+		}
+		if int(n) < len(buf) {
+			return winpath.Clean(windows.UTF16ToString(buf[:n])), nil
+		}
+		buf = make([]uint16, n+1)
+	}
+}
 
 // held is an open file that no other program can write, rename or delete. The
 // folders above it cannot be renamed either.
 type held struct{ h windows.Handle }
 
-// hold opens path and checks that it contains exactly want. The handle is not
+// hold opens path and checks that it contains exactly want. It refuses a path
+// that goes through a link: only the real folders are kept from being renamed,
+// so a link above them could still be changed. The handle is not
 // closed by the garbage collector: it lasts until close or the process exit.
 func hold(path string, want []byte) (*held, error) {
 	p, err := windows.UTF16PtrFromString(path)
@@ -23,6 +57,10 @@ func hold(path string, want []byte) (*held, error) {
 		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
 		return nil, err
+	}
+	if real, err := finalPath(h); err != nil || !winpath.Equal(real, path) {
+		windows.CloseHandle(h)
+		return nil, errors.Join(errors.New("le dossier du programme passe par un lien"), err)
 	}
 	got := make([]byte, len(want)+1)
 	n := 0

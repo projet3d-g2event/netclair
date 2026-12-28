@@ -110,6 +110,15 @@ func TestFiles(t *testing.T) {
 	}
 	os.Chmod(p, 0o666)
 
+	hard := winpath.Join(dir, "dur.txt")
+	if err := os.Link(inside, hard); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Edit(hard, func([]byte) ([]byte, error) { return []byte("pirate"), nil }); err == nil {
+		t.Error("fichier modifié à travers un lien physique")
+	}
+	os.Remove(hard)
+
 	// Nothing may be changed through a junction.
 	through := winpath.Join(link, "b.txt")
 	if err := f.Edit(through, func([]byte) ([]byte, error) { return []byte("pirate"), nil }); err == nil {

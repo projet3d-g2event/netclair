@@ -11,10 +11,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"netclair/internal/fake"
 	"netclair/internal/scan"
@@ -68,13 +68,15 @@ func client(dir string) *update.Client {
 		Platform: runtime.GOOS + "-" + runtime.GOARCH, Dir: dir}
 }
 
-func program() (string, error) {
+// program returns the path of this program, without links. It is resolved only
+// once: a link changed later must not lead to another file.
+var program = sync.OnceValues(func() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(exe)
-}
+	return update.Locate(exe)
+})
 
 func newApp(demo bool) (*ui.App, error) {
 	a := &ui.App{Version: version, Demo: demo, Quit: func() { os.Exit(0) }}

@@ -2,7 +2,13 @@
 
 package update
 
-import "os"
+import (
+	"os"
+	"path/filepath"
+)
+
+// Locate returns the path of a file without any link.
+func Locate(path string) (string, error) { return filepath.EvalSymlinks(path) }
 
 // Away from Windows the update only runs for development, without elevation.
 type held struct{ path string }
