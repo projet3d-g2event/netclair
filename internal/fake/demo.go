@@ -25,6 +25,15 @@ func Demo() (*Machine, *sysapi.System) {
 	set(run, 64, sysapi.StringValue("Updater", `C:\Users\Demo\AppData\Local\Temp\upd\updater.exe`))
 	set(run, 64, sysapi.StringValue("Home", `"C:\Program Files\Google\Chrome\Application\chrome.exe" http://search.conduit.com/?ctid=demo`))
 
+	const setup = `C:\Users\Demo\Downloads\JeuGratuit_Setup.exe`
+	m.AddFile(setup, "demo")
+	m.AddFile(`C:\Users\Demo\Downloads\facture.exe`, "demo")
+	m.Threats[low(setup)] = "PUA:Win32/Demo"
+	const helper = `C:\Program Files\PromoHelper\promo.exe`
+	m.AddFile(helper, "demo")
+	m.Threats[low(helper)] = "Adware:Win32/Demo"
+	set(run, 64, sysapi.StringValue("PromoHelper", `"`+helper+`" /tray`))
+
 	const inet = `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings`
 	set(inet, 64, sysapi.DWORDValue("ProxyEnable", 1))
 	set(inet, 64, sysapi.StringValue("ProxyServer", "127.0.0.1:8877"))

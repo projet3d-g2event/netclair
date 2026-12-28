@@ -25,10 +25,11 @@ rien n'est repris de ZHPCleaner.
 | Services, tâches planifiées | désactivation |
 | Raccourcis de navigateurs | retrait de l'URL ou de l'option injectée |
 | Stratégies Chrome, Edge, Brave, Firefox | suppression de la valeur |
-| Extensions Chromium | mise en quarantaine |
+| Extensions Chromium (règles et liste MalExt Sentry) | mise en quarantaine |
 | prefs.js / user.js de Firefox | retrait de la ligne |
 | Dossiers et clés de PUP connus | mise en quarantaine |
 | Programmes installés connus | signalement seulement |
+| Démarrage, services, tâches et téléchargements vus par Microsoft Defender | désactivation, ou signalement pour un téléchargement |
 
 ## Architecture
 

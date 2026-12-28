@@ -28,6 +28,26 @@ Aperçu sans risque sur une machine imaginaire : `NetClair demo`.
 Le programme n'est pas signé par un certificat Windows : SmartScreen ou un antivirus
 peuvent afficher un avertissement.
 
+## Sources de détection
+
+- **Règles NetClair** : quelques familles documentées. Seules les règles vérifiées sont
+  cochées d'office.
+- **[MalExt Sentry](https://github.com/toborrm9/malicious_extension_sentry)** : plus de
+  6 000 extensions Chrome et Edge retirées pour publicité, espionnage, détournement de
+  recherche ou logiciel malveillant. Toujours « À vérifier », car la liste peut contenir
+  des erreurs.
+- **Microsoft Defender**, s'il est actif sur le PC : NetClair lui demande son avis sur les
+  programmes lancés au démarrage, les services, les tâches planifiées et les
+  installateurs du dossier Téléchargements. Defender répond sans rien supprimer. Il ne
+  signale les programmes indésirables (PUA) que si cette protection est activée ou en mode
+  audit dans ses réglages ; NetClair ne les modifie pas.
+
+NetClair n'envoie aucun fichier ni aucune liste. Defender applique ses propres réglages.
+
+La liste d'extensions vient de MalExt Sentry, © 2026 toborrm9, sous licence
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Elle a été filtrée par motif de
+retrait et convertie au format de NetClair.
+
 ## Publier une version
 
 La mise à jour automatique a besoin d'une adresse HTTPS qui sert `latest.json`, par
@@ -54,8 +74,10 @@ nécessaire de changer la version du programme.
 - `internal/guard` refuse toute action sur Windows, les dossiers personnels et les
   logiciels protégés, quoi que dise une règle.
 
-La liste de départ est courte : quelques familles documentées. Le reste vient des
-heuristiques. NetClair ne remplace pas un antivirus.
+Pour reprendre la dernière liste de MalExt Sentry : `make extensions`, puis augmentez
+`version` dans `default.json` et publiez.
+
+NetClair ne remplace pas un antivirus.
 
 ## Limites connues
 

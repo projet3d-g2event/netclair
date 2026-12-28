@@ -3,11 +3,13 @@
 //	netclair-release keygen -key FILE
 //	netclair-release pubkey -key FILE
 //	netclair-release sign -key FILE -version 1.2.3 -dist DIR
+//	netclair-release extensions -csv FILE
 package main
 
 import (
 	"crypto/mldsa"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,14 +31,17 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("commande attendue : keygen, pubkey ou sign")
+		return errors.New("commande attendue : keygen, pubkey, sign ou extensions")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ExitOnError)
 	keyFile := fs.String("key", "", "clé privée")
 	version := fs.String("version", "", "version du programme, comme 1.2.3")
-	rulesFile := fs.String("rules", "internal/rules/default.json", "règles à publier")
+	csvFile := fs.String("csv", "", "fichier malicious_extensions_detailed.csv de MalExt Sentry")
 	dist := fs.String("dist", "dist", "dossier des programmes NetClair-windows-*.exe")
 	fs.Parse(args[1:])
+	if args[0] == "extensions" {
+		return importExtensions(*csvFile, "internal/rules/malext.json")
+	}
 	if *keyFile == "" {
 		return errors.New("-key est obligatoire")
 	}
@@ -51,7 +56,7 @@ func run(args []string) error {
 		fmt.Println(base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()))
 		return nil
 	case "sign":
-		return sign(*keyFile, *version, *rulesFile, *dist)
+		return sign(*keyFile, *version, *dist)
 	}
 	return fmt.Errorf("commande inconnue : %s", args[0])
 }
@@ -90,7 +95,7 @@ func load(file string) (*mldsa.PrivateKey, error) {
 	return mldsa.NewPrivateKey(update.Algorithm(), seed)
 }
 
-func sign(keyFile, version, rulesFile, dist string) error {
+func sign(keyFile, version, dist string) error {
 	key, err := load(keyFile)
 	if err != nil {
 		return err
@@ -98,12 +103,12 @@ func sign(keyFile, version, rulesFile, dist string) error {
 	if _, err := update.Newer(version, "0.0.0"); err != nil {
 		return err
 	}
-	b, err := os.ReadFile(rulesFile)
+	set := rules.Default()
+	b, err := json.Marshal(set)
 	if err != nil {
 		return err
 	}
-	set, err := rules.Parse(b)
-	if err != nil {
+	if _, err := rules.Parse(b); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dist, "rules.json"), b, 0o644); err != nil {

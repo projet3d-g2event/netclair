@@ -48,10 +48,10 @@ func TestRoundTrip(t *testing.T) {
 	if m.ProxyNotified != 1 {
 		t.Error("Windows n'est pas prévenu du changement de proxy")
 	}
-	// Remaining: the report-only Chrome setting, and the scheduled task, which
-	// the fake disables without editing its file.
+	// Remaining: the report-only Chrome setting and download, and the scheduled
+	// task, which the fake disables without editing its file.
 	for _, l := range summary(sys) {
-		if !strings.HasPrefix(l, "Chrome : page d'accueil") && !strings.HasPrefix(l, "Tâche") {
+		if !strings.HasPrefix(l, "Chrome : page d'accueil") && !strings.HasPrefix(l, "Tâche") && !strings.HasPrefix(l, "Fichier signalé") {
 			t.Errorf("reste après réparation : %s", l)
 		}
 	}

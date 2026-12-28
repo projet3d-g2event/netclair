@@ -62,11 +62,15 @@ type scanner struct {
 	rules *rules.Set
 	rep   *Report
 	seen  map[string]bool
+
+	threats  map[string]string // antivirus answers, by lower-case path
+	avStop   time.Time         // when to stop asking the antivirus
+	avClosed bool
 }
 
 // Run scans the machine.
 func Run(sys *sysapi.System, set *rules.Set) *Report {
-	s := &scanner{sys: sys, rules: set, seen: map[string]bool{}, rep: &Report{
+	s := &scanner{sys: sys, rules: set, seen: map[string]bool{}, threats: map[string]string{}, rep: &Report{
 		Date: time.Now(), RulesVersion: set.Version,
 		Findings: []Finding{}, Errors: []string{}, Warnings: append([]string{}, sys.Env.Warnings...),
 	}}
@@ -75,7 +79,7 @@ func Run(sys *sysapi.System, set *rules.Set) *Report {
 	}
 	for _, f := range []func(){
 		s.knownItems, s.programs, s.services, s.startup, s.tasks, s.proxy, s.hosts, s.dns,
-		s.policies, s.externalExtensions, s.chromium, s.firefox, s.shortcuts,
+		s.policies, s.externalExtensions, s.chromium, s.firefox, s.shortcuts, s.downloads,
 	} {
 		f()
 	}
@@ -125,6 +129,8 @@ func (s *scanner) addFamily(fam *rules.Family, f Finding) {
 	f.Family, f.Level = fam.Name, Check
 	if fam.Verified {
 		f.Level = Detected
+	} else {
+		f.Advice = strings.TrimSpace("Correspond à : " + fam.Name + ". " + f.Advice)
 	}
 	s.add(f)
 }
@@ -230,6 +236,77 @@ func (s *scanner) programs() {
 	}
 }
 
+// judge adds something that Windows starts when a rule matches it, when why
+// gives a reason to look at it, or when the antivirus knows its program.
+func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
+	if fam != nil {
+		s.addFamily(fam, f)
+		return
+	}
+	for _, p := range reProgram.FindAllString(cmd, -1) {
+		if threat := s.threat(p); threat != "" {
+			why = strings.TrimSpace("Microsoft Defender y voit " + threat + ". " + why)
+			break
+		}
+	}
+	if why != "" {
+		f.Level, f.Advice = Check, why
+		s.add(f)
+	}
+}
+
+var (
+	reProgram = regexp.MustCompile(`(?i)(?:\b[a-z]:|%[a-z()0-9]+%)\\[^"<>|?*:]*?\.(?:exe|dll|com|scr|bat|cmd|vbs|js|ps1|hta)\b`)
+	// Only Windows itself installs programs there.
+	reSystem = regexp.MustCompile(`(?i)^(?:[a-z]:\\windows|%windir%|%systemroot%)\\(?:system32|syswow64)\\`)
+)
+
+// antivirusTime limits what the antivirus adds to a scan.
+const antivirusTime = 90 * time.Second
+
+// threat asks the antivirus about a file. After a failure it is left alone.
+func (s *scanner) threat(path string) string {
+	key := strings.ToLower(path)
+	if t, ok := s.threats[key]; ok || s.avClosed || s.sys.Antivirus == nil || reSystem.MatchString(path) {
+		return t
+	}
+	if s.avStop.IsZero() {
+		s.avStop = time.Now().Add(antivirusTime)
+	} else if time.Now().After(s.avStop) {
+		s.avClosed = true
+		s.rep.Warnings = append(s.rep.Warnings, "Vérification par Microsoft Defender incomplète : elle prenait trop de temps.")
+		return ""
+	}
+	t, err := s.sys.Antivirus(path)
+	if err != nil && !errors.Is(err, sysapi.ErrNotExist) {
+		s.avClosed = true
+		s.rep.Warnings = append(s.rep.Warnings, "Vérification par Microsoft Defender impossible ou interrompue, par exemple parce qu'un autre antivirus le remplace. "+err.Error())
+		return ""
+	}
+	s.threats[key] = t
+	return t
+}
+
+// downloads reports the installers that the antivirus knows. It runs last: it
+// is the least urgent use of the antivirus.
+func (s *scanner) downloads() {
+	dir := winpath.Join(s.sys.Env.Profile, "Downloads")
+	entries, err := s.sys.FS.ReadDir(dir)
+	if s.fail(err) {
+		return
+	}
+	for _, e := range entries {
+		if x := winpath.Ext(e.Name); e.Dir || (x != ".exe" && x != ".msi") {
+			continue
+		}
+		path := winpath.Join(dir, e.Name)
+		if threat := s.threat(path); threat != "" {
+			s.add(Finding{Category: "Téléchargements", Level: Check, Title: "Fichier signalé : " + e.Name, Detail: path,
+				Advice: "Microsoft Defender y voit " + threat + ". Ne l'ouvrez pas, et supprimez-le si vous n'en avez pas besoin."})
+		}
+	}
+}
+
 func (s *scanner) services() {
 	list, err := s.sys.Services.List()
 	if s.fail(err) {
@@ -247,12 +324,11 @@ func (s *scanner) services() {
 		}
 		f := Finding{Category: "Services", Title: "Service " + sv.Name, Detail: sv.Display + " : " + sv.Binary,
 			Actions: []guard.Action{{Kind: guard.ServiceDisable, Name: sv.Name}}}
-		if fam != nil {
-			s.addFamily(fam, f)
-		} else if s.inTemp(sv.Binary) {
-			f.Level, f.Advice = Check, "Ce service s'exécute depuis un dossier temporaire."
-			s.add(f)
+		why := ""
+		if s.inTemp(sv.Binary) {
+			why = "Ce service s'exécute depuis un dossier temporaire."
 		}
+		s.judge(f, fam, sv.Binary, why)
 	}
 }
 
@@ -276,12 +352,7 @@ func (s *scanner) startup() {
 					}
 					f := Finding{Category: "Démarrage", Title: "Lancé au démarrage : " + v.Name, Detail: k.String() + " = " + cmd,
 						Actions: []guard.Action{{Kind: guard.RegDelete, Key: k, ValueName: v.Name, Expect: &v}}}
-					if fam != nil {
-						s.addFamily(fam, f)
-					} else if why := s.suspicious(cmd); why != "" {
-						f.Level, f.Advice = Check, why
-						s.add(f)
-					}
+					s.judge(f, fam, cmd, s.suspicious(cmd))
 				}
 			}
 		}
@@ -350,12 +421,7 @@ func (s *scanner) tasks() {
 		}
 		f := Finding{Category: "Tâches planifiées", Title: "Tâche " + name, Detail: cmd,
 			Actions: []guard.Action{{Kind: guard.TaskDisable, Name: name}}}
-		if fam != nil {
-			s.addFamily(fam, f)
-		} else if why := s.suspicious(cmd); why != "" {
-			f.Level, f.Advice = Check, why
-			s.add(f)
-		}
+		s.judge(f, fam, cmd, s.suspicious(cmd))
 	})
 }
 

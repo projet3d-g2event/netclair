@@ -1,6 +1,7 @@
 package scan_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +23,8 @@ func TestDemoMachine(t *testing.T) {
 		"Service Orbiter":                                scan.Detected,
 		"Lancé au démarrage : Home":                      scan.Detected,
 		"Lancé au démarrage : Updater":                   scan.Check,
+		"Lancé au démarrage : PromoHelper":               scan.Check,
+		"Fichier signalé : JeuGratuit_Setup.exe":         scan.Check,
 		"Proxy activé":                                   scan.Check,
 		"Site de sécurité bloqué : www.malwarebytes.com": scan.Check,
 		"Site redirigé : www.example.org":                scan.Check,
@@ -43,13 +46,68 @@ func TestDemoMachine(t *testing.T) {
 		if f.Level != level {
 			t.Errorf("%s : niveau %s, attendu %s", f.Title, f.Level, level)
 		}
-		if len(f.Actions) == 0 && f.Category != "Réglages de navigateur" {
+		if len(f.Actions) == 0 && f.Category != "Réglages de navigateur" && f.Category != "Téléchargements" {
 			t.Errorf("%s : non réparable : %s", f.Title, f.Advice)
 		}
 		delete(want, f.Title)
 	}
 	for title := range want {
 		t.Errorf("non trouvé : %s", title)
+	}
+}
+
+// The list of extensions must never hold widely used legitimate ones.
+func TestExtensionList(t *testing.T) {
+	n := 0
+	for _, f := range rules.Default().Families {
+		n += len(f.Extensions)
+		if len(f.Extensions) > 0 && f.Verified {
+			t.Errorf("%s : cette liste contient des faux positifs, elle ne peut pas être vérifiée", f.Name)
+		}
+		for _, id := range []string{
+			"cjpalhdlnbpafiamejdnhcphjbkeiagm", "ddkjiahejlhfcafbddmgiahcphecmpfh", // uBlock Origin, Lite
+			"cfhdojbkjhnklbpkdaibdccddilifddb", "gighmmpiobklfepjocnamgkkbiglidom", // Adblock Plus, AdBlock
+			"nngceckbapebfimnlniiiahkandclblb", "hdokiejnpimakedhajhdlcegeplioahd", // Bitwarden, LastPass
+			"ghbmnnjooekpmoecnnnilnnbdlolhkhi", "nmmhkkegccagdldgiimedpiccmgmieda", // Google Docs, payments
+			"aeblfdkhhhdcdjpifhhbdiojplfjncoa", "eimadpbcbfnmbkopoojfekhnkhdbieeh", // 1Password, Dark Reader
+		} {
+			if slices.Contains(f.Extensions, id) {
+				t.Errorf("extension légitime dans %s : %s", f.Name, id)
+			}
+		}
+	}
+	if n < 3000 {
+		t.Errorf("seulement %d extensions", n)
+	}
+}
+
+func TestListedExtension(t *testing.T) {
+	m, sys := fake.New()
+	var fam rules.Family
+	for _, f := range rules.Default().Families {
+		if len(f.Extensions) > 0 {
+			fam = f
+		}
+	}
+	m.AddFile(sys.Env.LocalAppData+`\Google\Chrome\User Data\Default\Extensions\`+fam.Extensions[0]+`\1.0_0\manifest.json`, `{"name":"Essai"}`)
+	rep := scan.Run(sys, rules.Default())
+	if len(rep.Findings) != 1 || rep.Findings[0].Level != scan.Check || len(rep.Findings[0].Actions) != 1 || !strings.Contains(rep.Findings[0].Advice, "MalExt Sentry") {
+		t.Errorf("extension signalée : %+v", rep.Findings)
+	}
+}
+
+func TestNoAntivirus(t *testing.T) {
+	m, sys := fake.Demo()
+	m.NoAntivirus = true
+	rep := scan.Run(sys, rules.Default())
+	n := 0
+	for _, w := range rep.Warnings {
+		if strings.Contains(w, "Defender") {
+			n++
+		}
+	}
+	if n != 1 || len(rep.Errors) > 0 {
+		t.Errorf("sans antivirus : %v %v", rep.Warnings, rep.Errors)
 	}
 }
 

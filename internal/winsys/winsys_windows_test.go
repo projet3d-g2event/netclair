@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
@@ -240,6 +241,51 @@ func TestSecureDir(t *testing.T) {
 	}
 	if err := SecureDir(other); err == nil {
 		t.Error("dossier aux permissions ordinaires accepté")
+	}
+}
+
+func TestDefender(t *testing.T) {
+	scan := defender(os.Getenv("ProgramFiles"))
+	dir := filepath.Join(t.TempDir(), "été")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	clean, bad := filepath.Join(dir, "sain.exe"), filepath.Join(dir, "essai.com")
+	os.WriteFile(clean, []byte("sain"), 0o644)
+	// The harmless EICAR test file, put together here so that this source and
+	// the test program are not detected themselves.
+	eicar := strings.NewReplacer("1", "EICAR", "2", "ANTIVIRUS").Replace(`X5O!P%@AP[4\PZX54(P^)7CC)7}$1-STANDARD-2-TEST-FILE!$H+H*`)
+	if err := os.WriteFile(bad, []byte(eicar), 0o644); err != nil {
+		t.Skipf("fichier de test bloqué : %v", err)
+	}
+	if threat, err := scan(clean); err != nil {
+		t.Skipf("Defender indisponible : %v", err)
+	} else if threat != "" {
+		t.Errorf("faux positif : %s", threat)
+	}
+	threat, err := scan(bad)
+	if err != nil || !strings.Contains(threat, "EICAR") {
+		t.Errorf("EICAR : %q %v", threat, err)
+	}
+	t.Logf("EICAR : %s", threat)
+	if _, err := os.Stat(bad); err != nil {
+		t.Errorf("Defender a touché au fichier : %v", err)
+	}
+	if _, err := scan(bad + "x"); !errors.Is(err, sysapi.ErrNotExist) {
+		t.Errorf("fichier absent : %v", err)
+	}
+	for out, want := range map[string]string{
+		"Threat                  : PUA:Win32/InstallCore\r\n": "PUA:Win32/InstallCore",
+		"    file                : D:\\x\\a.exe\r\n":          "",
+		"CmdTool: Failed with hr = 0x80070002.\r\n":           "",
+	} {
+		got := ""
+		if m := threatName.FindStringSubmatch(out); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Errorf("%q : %q", out, got)
+		}
 	}
 }
 

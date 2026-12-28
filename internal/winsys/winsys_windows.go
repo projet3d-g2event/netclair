@@ -2,6 +2,7 @@
 package winsys
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -604,6 +606,35 @@ func running(exe ...string) []string {
 		}
 	}
 	return out
+}
+
+// The name of a threat, such as PUA:Win32/Name, at the end of a line of
+// MpCmdRun. The labels before it could be translated; paths have a backslash.
+var threatName = regexp.MustCompile(`(?m)\s:\s+([A-Za-z]{2,}:[^\\\s]+)\s*$`)
+
+// defender asks Microsoft Defender about one file. Defender only answers: it
+// neither removes the file nor records the detection.
+func defender(programFiles string) func(string) (string, error) {
+	exe := winpath.Join(programFiles, `Windows Defender\MpCmdRun.exe`)
+	return func(p string) (string, error) {
+		p = expand(p)
+		if i, err := os.Stat(p); err != nil || !filepath.IsAbs(p) || !i.Mode().IsRegular() {
+			return "", fmt.Errorf("%s : %w", p, sysapi.ErrNotExist)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "-Scan", "-ScanType", "3", "-File", p, "-DisableRemediation")
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+		out, err := cmd.Output()
+		// The exit code is the same for a threat and for a failure.
+		if m := threatName.FindSubmatch(out); m != nil {
+			return string(m[1]), nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("MpCmdRun : %w", err)
+		}
+		return "", nil
+	}
 }
 
 func proxyChanged() {

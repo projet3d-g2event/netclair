@@ -15,6 +15,12 @@ const Schema = 1
 //go:embed default.json
 var defaultJSON []byte
 
+// malextJSON holds families generated from the MalExt Sentry list by
+// "make extensions".
+//
+//go:embed malext.json
+var malextJSON []byte
+
 // Set is a versioned list of rules.
 type Set struct {
 	Schema   int      `json:"schema"`
@@ -103,5 +109,10 @@ func Default() *Set {
 	if err != nil {
 		panic(err) // the tests check this file
 	}
+	var malext []Family
+	if err := json.Unmarshal(malextJSON, &malext); err != nil {
+		panic(err)
+	}
+	s.Families = append(s.Families, malext...)
 	return s
 }

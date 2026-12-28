@@ -162,8 +162,10 @@ func (s *scanner) chromiumExtensions(b browser, profile string) {
 		const sync = " Retirez-la aussi dans la page des extensions du navigateur : la synchronisation peut la réinstaller."
 		urls := strings.Join(append(o.StartupPages, o.Homepage, string(o.SearchProvider)), " ")
 		fam := s.extensionFamily(e.Name)
-		if fam == nil {
-			fam = s.familyOf(urls)
+		if fam == nil || !fam.Verified {
+			if byURL := s.familyOf(urls); byURL != nil && (fam == nil || byURL.Verified) {
+				fam = byURL
+			}
 		}
 		if fam != nil {
 			f.Advice = strings.TrimSpace(sync)

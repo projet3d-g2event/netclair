@@ -1,4 +1,5 @@
 # make build                         programmes sans mise à jour automatique
+# make extensions                    reprend la liste à jour de MalExt Sentry
 # make key                           crée la clé de signature (une seule fois)
 # make release VERSION=1.0.0 UPDATE_URL=https://…/latest.json
 
@@ -7,7 +8,7 @@ UPDATE_URL ?=
 KEY        ?= $(HOME)/.config/netclair/signing.key
 WINRES     := github.com/tc-hib/go-winres@v0.3.3
 
-.PHONY: test build key release clean
+.PHONY: test build extensions key release clean
 
 test:
 	go vet ./...
@@ -24,6 +25,11 @@ build:
 	    -ldflags "-X main.version=$(VERSION) -X main.updateURL=$(UPDATE_URL) -X main.publicKey=$$key" \
 	    -o dist/NetClair-windows-$$arch.exe ./cmd/netclair; \
 	done
+
+extensions:
+	@f=$$(mktemp) && trap 'rm -f "$$f"' EXIT && \
+	curl -fsSL -o "$$f" https://raw.githubusercontent.com/toborrm9/malicious_extension_sentry/main/malicious_extensions_detailed.csv && \
+	go run ./cmd/netclair-release extensions -csv "$$f"
 
 key:
 	go run ./cmd/netclair-release keygen -key "$(KEY)"

@@ -36,6 +36,10 @@ type Machine struct {
 	Processes map[string]bool
 	// Links maps a path to the target of a junction placed there.
 	Links map[string]string
+	// Threats maps a file to what the antivirus sees in it.
+	Threats map[string]string
+	// NoAntivirus makes the antivirus fail.
+	NoAntivirus bool
 	// ProxyNotified counts the proxy notifications.
 	ProxyNotified int
 	// FailMove makes Move fail, to test error handling.
@@ -47,7 +51,7 @@ func New() (*Machine, *sysapi.System) {
 	m := &Machine{
 		files: map[string]*node{}, keys: map[string]*regKey{},
 		services: map[string]*sysapi.Service{}, DisabledTasks: map[string]bool{},
-		Processes: map[string]bool{}, Links: map[string]string{},
+		Processes: map[string]bool{}, Links: map[string]string{}, Threats: map[string]string{},
 	}
 	user := `C:\Users\Demo`
 	env := sysapi.Env{
@@ -71,6 +75,15 @@ func New() (*Machine, *sysapi.System) {
 				}
 			}
 			return out
+		},
+		Antivirus: func(p string) (string, error) {
+			if m.NoAntivirus {
+				return "", fmt.Errorf("antivirus absent (test)")
+			}
+			if _, err := (fsys{m}).Stat(p); err != nil {
+				return "", err
+			}
+			return m.Threats[low(p)], nil
 		},
 		ProxyChanged: func() { m.ProxyNotified++ },
 	}

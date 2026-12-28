@@ -232,6 +232,10 @@ type System struct {
 	Tasks    Tasks
 	// Running returns those of the given executables that are running.
 	Running func(exe ...string) []string
+	// Antivirus asks the antivirus about a file, without changing anything. It
+	// returns the name of the threat, empty for none, and ErrNotExist for a
+	// missing file. The path may hold environment variables.
+	Antivirus func(path string) (threat string, err error)
 	// ProxyChanged tells Windows that the proxy settings changed.
 	ProxyChanged func()
 }
