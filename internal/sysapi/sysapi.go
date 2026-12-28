@@ -35,11 +35,16 @@ type Entry struct {
 	Dir  bool
 }
 
-// FS gives access to files. Paths are absolute Windows paths.
+// FS gives access to files. Paths are absolute Windows paths. Edit, Move and
+// MkdirAll refuse a path that goes through a link.
 type FS interface {
 	Stat(path string) (Entry, error)
 	ReadFile(path string) ([]byte, error)
 	WriteFile(path string, data []byte) error
+	// Edit replaces the content of an existing file with the result of change,
+	// and puts the old content back if the write fails. An error from change
+	// leaves the file alone.
+	Edit(path string, change func(old []byte) ([]byte, error)) error
 	ReadDir(path string) ([]Entry, error)
 	// Move renames a file or directory within a volume, without copying.
 	Move(src, dst string) error

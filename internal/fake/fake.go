@@ -140,6 +140,17 @@ func (f fsys) WriteFile(p string, data []byte) error {
 	return nil
 }
 
+func (f fsys) Edit(p string, change func([]byte) ([]byte, error)) error {
+	b, err := f.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	if b, err = change(b); err != nil {
+		return err
+	}
+	return f.WriteFile(p, b)
+}
+
 func (f fsys) ReadDir(p string) ([]sysapi.Entry, error) {
 	f.m.mu.Lock()
 	defer f.m.mu.Unlock()

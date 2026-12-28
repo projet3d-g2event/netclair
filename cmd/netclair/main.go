@@ -93,12 +93,21 @@ func newApp(demo bool) (*ui.App, error) {
 	return a, nil
 }
 
-func replace(v string, content []byte) error {
+// replace installs a new version. Until release is called or this process ends,
+// no other program can touch the new file.
+func replace(v string, content []byte) (release func(), err error) {
 	exe, err := program()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return update.Replace(exe, content, update.ReportsVersion(v))
+}
+
+// install is replace for the command line, which starts the new version itself
+// or ends: the new file stays held until then.
+func install(v string, content []byte) error {
+	_, err := replace(v, content)
+	return err
 }
 
 func window(noUpdate, demo bool) error {
@@ -107,7 +116,8 @@ func window(noUpdate, demo bool) error {
 		return err
 	}
 	a.Install = func(v string, content []byte) error {
-		if err := replace(v, content); err != nil {
+		release, err := replace(v, content)
+		if err != nil {
 			return err
 		}
 		exe, err := program()
@@ -115,6 +125,7 @@ func window(noUpdate, demo bool) error {
 			return err
 		}
 		if err := exec.Command(exe).Start(); err != nil {
+			release()
 			return errors.Join(err, update.Rollback(exe))
 		}
 		return nil
@@ -180,7 +191,7 @@ func command(name string, args []string) error {
 		return err
 	}
 	if (name == "scan" || name == "repair") && !*noUpdate {
-		a.Install = replace
+		a.Install = install
 		restart, err := a.Update(context.Background())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Mise à jour impossible :", err)
@@ -262,7 +273,7 @@ func updateCommand() error {
 	if err != nil {
 		return err
 	}
-	a := &ui.App{Version: version, Updater: client(dir), Install: replace}
+	a := &ui.App{Version: version, Updater: client(dir), Install: install}
 	a.Load()
 	restart, err := a.Update(context.Background())
 	if err != nil {

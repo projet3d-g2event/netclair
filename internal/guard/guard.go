@@ -126,6 +126,25 @@ func NoLinks(sys *sysapi.System, a Action) error {
 	return nil
 }
 
+// NoLinksAbove refuses a destination whose parent folders, as far as they
+// exist, go through a link. Call it before creating the missing ones.
+func NoLinksAbove(sys *sysapi.System, path string) error {
+	for p := winpath.Dir(path); p != ""; p = winpath.Dir(p) {
+		real, err := sys.FS.RealPath(p)
+		if errors.Is(err, sysapi.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !winpath.Equal(real, p) {
+			return protected(path + " passe par un lien vers " + real)
+		}
+		return nil
+	}
+	return protected(path)
+}
+
 func set(names ...string) map[string]bool {
 	m := map[string]bool{}
 	for _, n := range names {

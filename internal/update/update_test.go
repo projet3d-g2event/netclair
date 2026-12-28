@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -158,18 +159,34 @@ func TestReplace(t *testing.T) {
 	os.WriteFile(exe, []byte("v1"), 0o755)
 	ok := func(string) error { return nil }
 
-	if err := Replace(exe, []byte("cassé"), func(string) error { return errors.New("plantage") }); err == nil || read() != "v1" {
+	if _, err := Replace(exe, []byte("cassé"), func(string) error { return errors.New("plantage") }); err == nil || read() != "v1" {
 		t.Errorf("version cassée installée : %v %q", err, read())
 	}
-	if err := Replace(exe, []byte("v2"), ok); err != nil || read() != "v2" {
-		t.Fatalf("remplacement : %v %q", err, read())
+	// While held, the new program cannot be swapped for another one.
+	tamper := func(path string) {
+		if runtime.GOOS != "windows" {
+			return
+		}
+		if os.WriteFile(path, []byte("pirate"), 0o755) == nil || os.Rename(path, path+".x") == nil || os.Remove(path) == nil {
+			t.Errorf("%s remplaçable pendant la mise à jour", path)
+		}
+	}
+	release, err := Replace(exe, []byte("v2"), func(path string) error { tamper(path); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tamper(exe)
+	release()
+	if read() != "v2" {
+		t.Fatalf("remplacement : %q", read())
 	}
 	if err := Rollback(exe); err != nil || read() != "v1" {
 		t.Errorf("retour arrière : %v %q", err, read())
 	}
-	if err := Replace(exe, []byte("v3"), ok); err != nil {
+	if release, err = Replace(exe, []byte("v3"), ok); err != nil {
 		t.Fatal(err)
 	}
+	release()
 	Cleanup(exe)
 	if files, _ := os.ReadDir(filepath.Dir(exe)); len(files) != 1 || read() != "v3" {
 		t.Errorf("fichiers restants : %v", files)

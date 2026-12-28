@@ -4,6 +4,7 @@ package winsys
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -202,12 +203,176 @@ func (files) ReadDir(p string) ([]sysapi.Entry, error) {
 	return out, nil
 }
 
-func (files) Move(src, dst string) error { return wrap(src, os.Rename(src, dst)) }
+// dirPath gives a drive its root: "C:" alone means its current folder.
+func dirPath(p string) string {
+	if p = winpath.Clean(p); len(p) == 2 && p[1] == ':' {
+		return p + `\`
+	}
+	return p
+}
 
-func (files) MkdirAll(p string) error { return wrap(p, os.MkdirAll(p, 0o755)) }
+// folder is an open folder. What is done through it stays in that folder, even
+// if its path is replaced with a link in the meantime. That matters because
+// NetClair runs elevated in folders that other programs can write to.
+type folder struct {
+	*os.Root
+	dir *os.File
+}
+
+func (d *folder) handle() windows.Handle { return windows.Handle(d.dir.Fd()) }
+
+func (d *folder) Close() { d.dir.Close(); d.Root.Close() }
+
+// openDir opens a folder, and refuses it when its path goes through a link.
+func openDir(p string) (*folder, error) {
+	r, err := os.OpenRoot(dirPath(p))
+	if err != nil {
+		return nil, wrap(p, err)
+	}
+	f, err := r.Open(".")
+	if err != nil {
+		r.Close()
+		return nil, wrap(p, err)
+	}
+	d := &folder{r, f}
+	real, err := finalPath(d.handle())
+	if err == nil && !winpath.Equal(real, p) {
+		err = fmt.Errorf("passe par un lien vers %s", real)
+	}
+	if err != nil {
+		d.Close()
+		return nil, wrap(p, err)
+	}
+	return d, nil
+}
+
+func (files) Edit(p string, change func([]byte) ([]byte, error)) (err error) {
+	defer func() { err = wrap(p, err) }()
+	d, err := openDir(winpath.Dir(p))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	name := winpath.Base(p)
+	i, err := d.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !i.Mode().IsRegular() {
+		return errors.New("n'est pas un fichier ordinaire")
+	}
+	if i.Mode()&0o200 == 0 { // read-only, as the hosts file often is
+		if err := d.Chmod(name, 0o666); err != nil {
+			return err
+		}
+		defer d.Chmod(name, 0o444)
+	}
+	f, err := d.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	old, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	data, err := change(old)
+	if err != nil {
+		return err
+	}
+	// In place, to keep the permissions and attributes.
+	write := func(b []byte) error {
+		if _, err := f.WriteAt(b, 0); err != nil {
+			return err
+		}
+		return errors.Join(f.Truncate(int64(len(b))), f.Sync())
+	}
+	if err := write(data); err != nil {
+		return errors.Join(err, write(old))
+	}
+	return nil
+}
+
+// Move renames through handles: neither side can be redirected by a link.
+func (files) Move(src, dst string) error {
+	from, err := openDir(winpath.Dir(src))
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := openDir(winpath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+
+	name, err := windows.NewNTUnicodeString(winpath.Base(src))
+	if err != nil {
+		return wrap(src, err)
+	}
+	oa := &windows.OBJECT_ATTRIBUTES{RootDirectory: from.handle(), ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE}
+	oa.Length = uint32(unsafe.Sizeof(*oa))
+	var h windows.Handle
+	err = windows.NtCreateFile(&h, windows.DELETE|windows.SYNCHRONIZE, oa, &windows.IO_STATUS_BLOCK{}, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN,
+		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	if err != nil {
+		return wrap(src, ntError(err))
+	}
+	defer windows.CloseHandle(h)
+
+	target, err := windows.UTF16FromString(winpath.Base(dst))
+	if err != nil {
+		return wrap(dst, err)
+	}
+	type info struct { // FILE_RENAME_INFORMATION
+		replace uint32
+		root    windows.Handle
+		length  uint32
+		name    [1]uint16
+	}
+	buf := make([]uint64, (int(unsafe.Sizeof(info{}))+2*len(target)+7)/8)
+	i := (*info)(unsafe.Pointer(&buf[0]))
+	i.replace, i.root, i.length = 1, to.handle(), uint32(2*(len(target)-1))
+	copy(unsafe.Slice(&i.name[0], len(target)), target)
+	err = windows.NtSetInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&buf[0])), uint32(8*len(buf)), windows.FileRenameInformation)
+	return wrap(src, ntError(err))
+}
+
+func ntError(err error) error {
+	if s, ok := err.(windows.NTStatus); ok {
+		return s.Errno()
+	}
+	return err
+}
+
+func (files) MkdirAll(p string) error {
+	base := winpath.Clean(p)
+	for {
+		_, err := os.Lstat(dirPath(base))
+		if err == nil {
+			break
+		}
+		up := winpath.Dir(base)
+		if !errors.Is(err, fs.ErrNotExist) || up == "" {
+			return wrap(p, err)
+		}
+		base = up
+	}
+	d, err := openDir(base)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	rel, ok := winpath.Rel(base, p)
+	if !ok {
+		return nil // exists
+	}
+	return wrap(p, d.MkdirAll(rel, 0o755))
+}
 
 func (files) RealPath(p string) (string, error) {
-	name, err := windows.UTF16PtrFromString(p)
+	name, err := windows.UTF16PtrFromString(dirPath(p))
 	if err != nil {
 		return "", err
 	}
@@ -217,11 +382,16 @@ func (files) RealPath(p string) (string, error) {
 		return "", wrap(p, err)
 	}
 	defer windows.CloseHandle(h)
+	real, err := finalPath(h)
+	return real, wrap(p, err)
+}
+
+func finalPath(h windows.Handle) (string, error) {
 	buf := make([]uint16, 512)
 	for {
 		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
 		if err != nil {
-			return "", wrap(p, err)
+			return "", err
 		}
 		if int(n) < len(buf) {
 			return winpath.Clean(windows.UTF16ToString(buf[:n])), nil

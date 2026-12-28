@@ -86,8 +86,76 @@ func TestFiles(t *testing.T) {
 	if e, err := f.Stat(link); err != nil || e.Dir {
 		t.Errorf("une jonction ne doit pas être suivie : %+v %v", e, err)
 	}
-	if err := f.Move(target, winpath.Join(dir, "deplace")); err != nil {
+	inside := winpath.Join(target, "b.txt")
+	if err := f.WriteFile(inside, []byte("intact")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Edit, including a read-only file and an abandoned change.
+	os.Chmod(p, 0o444)
+	if err := f.Edit(p, func(old []byte) ([]byte, error) { return append(old, "+long"...), nil }); err != nil {
 		t.Error(err)
+	}
+	if i, err := os.Stat(p); err != nil || i.Mode()&0o200 != 0 {
+		t.Error("l'attribut lecture seule est perdu")
+	}
+	if err := f.Edit(p, func([]byte) ([]byte, error) { return []byte("x"), nil }); err != nil {
+		t.Error(err)
+	}
+	if err := f.Edit(p, func([]byte) ([]byte, error) { return nil, errors.New("abandon") }); err == nil {
+		t.Error("erreur perdue")
+	}
+	if b, _ := f.ReadFile(p); string(b) != "x" {
+		t.Errorf("après modification : %q", b)
+	}
+	os.Chmod(p, 0o666)
+
+	// Nothing may be changed through a junction.
+	through := winpath.Join(link, "b.txt")
+	if err := f.Edit(through, func([]byte) ([]byte, error) { return []byte("pirate"), nil }); err == nil {
+		t.Error("fichier modifié à travers une jonction")
+	}
+	if err := f.Move(through, winpath.Join(dir, "vole")); err == nil {
+		t.Error("fichier pris à travers une jonction")
+	}
+	if err := f.Move(p, winpath.Join(link, "a.txt")); err == nil {
+		t.Error("fichier déposé à travers une jonction")
+	}
+	if err := f.MkdirAll(winpath.Join(link, `x\y`)); err == nil {
+		t.Error("dossier créé à travers une jonction")
+	}
+	if list, _ := f.ReadDir(target); len(list) != 1 {
+		t.Errorf("la cible de la jonction a changé : %v", list)
+	}
+	if b, _ := f.ReadFile(inside); string(b) != "intact" {
+		t.Errorf("contenu : %q", b)
+	}
+
+	// Ordinary moves: a folder, a file over another, the junction itself.
+	deep := winpath.Join(dir, `n1\n2`)
+	if err := errors.Join(f.MkdirAll(deep), f.MkdirAll(deep)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Move(link, winpath.Join(deep, "lien")); err != nil {
+		t.Errorf("jonction : %v", err)
+	}
+	if _, err := f.Stat(inside); err != nil {
+		t.Errorf("la cible a suivi la jonction : %v", err)
+	}
+	if err := f.Move(target, winpath.Join(deep, "deplace")); err != nil {
+		t.Error(err)
+	}
+	if err := f.Move(p, winpath.Join(deep, `deplace\b.txt`)); err != nil {
+		t.Errorf("remplacement : %v", err)
+	}
+	if b, _ := f.ReadFile(winpath.Join(deep, `deplace\b.txt`)); string(b) != "x" {
+		t.Errorf("après remplacement : %q", b)
+	}
+	if err := f.Move(p, winpath.Join(dir, "z")); !errors.Is(err, sysapi.ErrNotExist) {
+		t.Errorf("source absente : %v", err)
+	}
+	if real, err := f.RealPath("C:"); err != nil || real != "C:" {
+		t.Errorf("racine : %q %v", real, err)
 	}
 }
 

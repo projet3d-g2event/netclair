@@ -11,6 +11,7 @@ import (
 	"netclair/internal/rules"
 	"netclair/internal/scan"
 	"netclair/internal/sysapi"
+	"netclair/internal/winpath"
 )
 
 func summary(sys *sysapi.System) []string {
@@ -135,6 +136,27 @@ func TestFailedMove(t *testing.T) {
 	}
 	if _, err := sys.FS.Stat(f[0].Actions[0].Path); err != nil {
 		t.Error("dossier déplacé sans journal")
+	}
+}
+
+// A junction placed after the repair must not lead the restore elsewhere, not
+// even to create a folder.
+func TestRestoreThroughJunction(t *testing.T) {
+	m, sys := fake.Demo()
+	e := &repair.Engine{Sys: sys}
+	f := find(t, sys, "Dossier de")
+	s, err := e.Repair(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := winpath.Dir(f[0].Actions[0].Path)
+	m.Links[parent] = `C:\Windows`
+	if s, err = e.Restore(s.ID, nil); err == nil || s.Records[0].State != repair.Done {
+		t.Errorf("restauration à travers une jonction : %v", err)
+	}
+	delete(m.Links, parent)
+	if _, err := e.Restore(s.ID, nil); err != nil {
+		t.Error(err)
 	}
 }
 

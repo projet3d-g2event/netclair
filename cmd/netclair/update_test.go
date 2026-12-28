@@ -78,4 +78,10 @@ func TestSelfUpdate(t *testing.T) {
 	if out := run(exe, "update"); out != "À jour." {
 		t.Errorf("deuxième mise à jour : %s", out)
 	}
+	if runtime.GOOS == "windows" { // update, then scan with the new version
+		exe = build("Autre", "1.0.0")
+		if out := run(exe, "scan"); !strings.Contains(out, "Analyse NetClair") || run(exe, "version") != "1.1.0" {
+			t.Errorf("analyse après mise à jour : %s", out)
+		}
+	}
 }

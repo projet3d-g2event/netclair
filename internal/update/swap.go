@@ -18,25 +18,51 @@ func sibling(exe, tag string) string {
 // Replace installs a new program in place of exe. Windows does not let a
 // running program be overwritten, but does let it be renamed. The new program
 // must pass the test first; on any error the old one stays in place.
-func Replace(exe string, content []byte, test func(path string) error) error {
+//
+// NetClair runs elevated, often from a folder that any program of the user can
+// write to. The new file is therefore held from the check of its content until
+// release is called, so that nothing can take its place before it is started.
+func Replace(exe string, content []byte, test func(path string) error) (release func(), err error) {
 	next, old := sibling(exe, "new"), sibling(exe, "old")
-	defer os.Remove(next) // already renamed on success
-	if err := os.WriteFile(next, content, 0o755); err != nil {
-		return err
+	if err := os.Remove(next); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
+	if err := create(next, content); err != nil {
+		return nil, err
+	}
+	defer os.Remove(next) // already renamed on success
+	f, err := hold(next, content)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			f.close()
+		}
+	}()
 	if err := test(next); err != nil {
-		return fmt.Errorf("la nouvelle version ne démarre pas : %w", err)
+		return nil, fmt.Errorf("la nouvelle version ne démarre pas : %w", err)
 	}
 	if err := os.Remove(old); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return nil, err
 	}
 	if err := os.Rename(exe, old); err != nil {
+		return nil, err
+	}
+	if err := f.rename(exe); err != nil {
+		return nil, errors.Join(err, os.Rename(old, exe))
+	}
+	return f.close, nil
+}
+
+// create writes a new file. It never follows or reuses an existing one.
+func create(path string, content []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(next, exe); err != nil {
-		return errors.Join(err, os.Rename(old, exe))
-	}
-	return nil
+	_, err = f.Write(content)
+	return errors.Join(err, f.Close())
 }
 
 // Rollback puts back the program replaced by Replace.

@@ -225,37 +225,27 @@ func (e *Engine) apply(s *Session, r *Record) error {
 		return nil
 
 	case guard.LineRemove:
-		b, err := sys.FS.ReadFile(a.Path)
-		if err != nil {
-			return err
-		}
-		out, found := removeLine(b, a.Line)
-		if !found {
-			return errChanged
-		}
-		if err := begin(); err != nil {
-			return err
-		}
-		return e.rewrite(a.Path, b, out)
+		return sys.FS.Edit(a.Path, func(b []byte) ([]byte, error) {
+			out, found := removeLine(b, a.Line)
+			if !found {
+				return nil, errChanged
+			}
+			return out, begin()
+		})
 
 	case guard.LnkArgs:
-		b, err := sys.FS.ReadFile(a.Path)
-		if err != nil {
-			return err
-		}
-		l, err := lnk.Parse(b)
-		if err != nil {
-			return err
-		}
-		out, err := l.WithArguments(a.Args)
-		if err != nil {
-			return err
-		}
-		r.File = b
-		if err := begin(); err != nil {
-			return err
-		}
-		return e.rewrite(a.Path, b, out)
+		return sys.FS.Edit(a.Path, func(b []byte) ([]byte, error) {
+			l, err := lnk.Parse(b)
+			if err != nil {
+				return nil, err
+			}
+			out, err := l.WithArguments(a.Args)
+			if err != nil {
+				return nil, err
+			}
+			r.File = b
+			return out, begin()
+		})
 
 	case guard.ServiceDisable:
 		list, err := sys.Services.List()
@@ -287,14 +277,6 @@ func (e *Engine) apply(s *Session, r *Record) error {
 		return sys.Tasks.SetEnabled(a.Name, false)
 	}
 	return fmt.Errorf("action inconnue : %q", a.Kind)
-}
-
-// rewrite replaces a file and puts the old content back if the write fails.
-func (e *Engine) rewrite(path string, old, new []byte) error {
-	if err := e.Sys.FS.WriteFile(path, new); err != nil {
-		return errors.Join(err, e.Sys.FS.WriteFile(path, old))
-	}
-	return nil
 }
 
 func removeLine(b, line []byte) ([]byte, bool) {
@@ -465,10 +447,10 @@ func (e *Engine) undo(s *Session, r *Record) error {
 		if _, err := sys.FS.Stat(a.Path); err == nil {
 			return fmt.Errorf("%s existe déjà", a.Path)
 		}
-		if err := sys.FS.MkdirAll(winpath.Dir(a.Path)); err != nil {
+		if err := guard.NoLinksAbove(sys, a.Path); err != nil {
 			return err
 		}
-		if err := guard.NoLinks(sys, a); err != nil {
+		if err := sys.FS.MkdirAll(winpath.Dir(a.Path)); err != nil {
 			return err
 		}
 		return sys.FS.Move(src, a.Path)
@@ -489,17 +471,13 @@ func (e *Engine) undo(s *Session, r *Record) error {
 		if err := guard.NoLinks(sys, a); err != nil {
 			return err
 		}
-		b, err := sys.FS.ReadFile(a.Path)
-		if err != nil {
-			return err
-		}
-		if a.Kind == guard.LnkArgs {
-			if _, err := lnk.Parse(r.File); err != nil {
-				return err
+		return sys.FS.Edit(a.Path, func(b []byte) ([]byte, error) {
+			if a.Kind == guard.LnkArgs {
+				_, err := lnk.Parse(r.File)
+				return r.File, err
 			}
-			return e.rewrite(a.Path, b, r.File)
-		}
-		return e.rewrite(a.Path, b, addLine(append([]byte(nil), b...), a.Line))
+			return addLine(append([]byte(nil), b...), a.Line), nil
+		})
 
 	case guard.ServiceDisable:
 		return sys.Services.SetStart(a.Name, r.Start)
