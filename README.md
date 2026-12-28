@@ -5,10 +5,14 @@ Il met à jour ses règles et son propre programme à chaque lancement.
 
 Projet indépendant, sans lien avec ZHPCleaner ni son auteur.
 
-> **État : jamais lancé sur un vrai Windows.** La logique est testée sur un système
-> simulé. Faites le premier essai dans une machine virtuelle, en analyse seule.
+> **État : version jeune.** L'analyse, le registre, les fichiers et la mise à jour sont
+> testés automatiquement sur une machine Windows. La fenêtre et une réparation complète
+> sur un PC réellement infecté ne l'ont pas encore été. Faites le premier essai dans une
+> machine virtuelle, en analyse seule.
 
 ## Utilisation
+
+Téléchargez la [dernière version](https://github.com/projet3d-g2event/netclair/releases/latest).
 
 Lancez `NetClair-windows-amd64.exe` (PC Intel ou AMD) ou `NetClair-windows-arm64.exe`.
 Windows 10 ou 11, droits d'administrateur et WebView2 (fourni avec Windows 11).
@@ -30,7 +34,7 @@ La mise à jour automatique a besoin d'une adresse HTTPS qui sert `latest.json`,
 exemple les versions d'un dépôt GitHub public.
 
     make key        # une seule fois ; sauvegardez la clé hors de ce PC
-    make release VERSION=1.0.0 UPDATE_URL=https://github.com/COMPTE/DEPOT/releases/latest/download/latest.json
+    make release VERSION=1.0.0 UPDATE_URL=https://github.com/projet3d-g2event/netclair/releases/latest/download/latest.json
 
 Mettez ensuite en ligne tout le contenu de `dist/`. Les copies installées se mettent à
 jour au lancement suivant.
