@@ -9,6 +9,7 @@ import (
 	"netclair/internal/rules"
 	"netclair/internal/scan"
 	"netclair/internal/sysapi"
+	"netclair/internal/winpath"
 )
 
 func TestDemoMachine(t *testing.T) {
@@ -108,6 +109,43 @@ func TestNoAntivirus(t *testing.T) {
 	}
 	if n != 1 || len(rep.Errors) > 0 {
 		t.Errorf("sans antivirus : %v %v", rep.Warnings, rep.Errors)
+	}
+}
+
+// A file that makes the antivirus fail is reported, and the others are still
+// checked.
+func TestAntivirusFailsOnOneFile(t *testing.T) {
+	m, sys := fake.Demo()
+	m.AntivirusFails = `C:\Program Files\PromoHelper\promo.exe`
+	rep := scan.Run(sys, rules.Default())
+	if len(rep.Errors) != 1 || !strings.Contains(rep.Errors[0], "promo.exe") {
+		t.Errorf("erreurs : %v", rep.Errors)
+	}
+	if !slices.ContainsFunc(rep.Findings, func(f scan.Finding) bool { return f.Category == "Téléchargements" }) {
+		t.Error("la vérification s'est arrêtée")
+	}
+}
+
+// Only the files directly in the system folders are taken as safe.
+func TestSystemFolder(t *testing.T) {
+	for path, want := range map[string]int{
+		`C:\Windows\System32\a.exe`:               0,
+		`C:\Windows\System32\Tasks\a.exe`:         1,
+		`C:\Windows\System32\..\Temp2\a.exe`:      1,
+		`C:\Windows\System32\..\..\Users\x\a.exe`: 1,
+		`D:\Windows\System32\a.exe`:               1,
+		`C:\Program Files\x\a.exe`:                1,
+	} {
+		m, sys := fake.New()
+		m.AddFile(path, "x")
+		m.Threats[strings.ToLower(winpath.Clean(path))] = "PUA:Win32/Essai"
+		k := sysapi.Key{Path: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, View: 64}
+		if err := sys.Reg.SetValue(k, sysapi.StringValue("x", `"`+path+`"`)); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(scan.Run(sys, rules.Default()).Findings); n != want {
+			t.Errorf("%s : %d résultat, attendu %d", path, n, want)
+		}
 	}
 }
 

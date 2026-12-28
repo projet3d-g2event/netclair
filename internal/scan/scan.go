@@ -255,36 +255,54 @@ func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
 	}
 }
 
-var (
-	reProgram = regexp.MustCompile(`(?i)(?:\b[a-z]:|%[a-z()0-9]+%)\\[^"<>|?*:]*?\.(?:exe|dll|com|scr|bat|cmd|vbs|js|ps1|hta)\b`)
-	// Only Windows itself installs programs there.
-	reSystem = regexp.MustCompile(`(?i)^(?:[a-z]:\\windows|%windir%|%systemroot%)\\(?:system32|syswow64)\\`)
-)
+var reProgram = regexp.MustCompile(`(?i)(?:\b[a-z]:|%[a-z()0-9]+%)\\[^"<>|?*:]*?\.(?:exe|dll|com|scr|bat|cmd|vbs|js|ps1|hta)\b`)
+
+// system reports whether path is directly in a folder where only Windows and
+// administrators can write. Subfolders do not count: some are open to all. A
+// path with a variable does not count either, since a user can redefine it.
+func (s *scanner) system(path string) bool {
+	dir := winpath.Dir(path)
+	return winpath.Equal(dir, winpath.Join(s.sys.Env.Windows, "System32")) || winpath.Equal(dir, winpath.Join(s.sys.Env.Windows, "SysWOW64"))
+}
 
 // antivirusTime limits what the antivirus adds to a scan.
 const antivirusTime = 90 * time.Second
 
-// threat asks the antivirus about a file. After a failure it is left alone.
+func (s *scanner) closeAntivirus(why string) {
+	s.avClosed = true
+	s.rep.Warnings = append(s.rep.Warnings, "Vérification par Microsoft Defender "+why)
+}
+
+// threat asks the antivirus about a file. What could not be checked is always
+// reported.
 func (s *scanner) threat(path string) string {
 	key := strings.ToLower(path)
-	if t, ok := s.threats[key]; ok || s.avClosed || s.sys.Antivirus == nil || reSystem.MatchString(path) {
+	if t, ok := s.threats[key]; ok || s.avClosed || s.system(path) {
 		return t
+	}
+	if s.sys.Antivirus == nil {
+		s.closeAntivirus("non disponible.")
+		return ""
 	}
 	if s.avStop.IsZero() {
 		s.avStop = time.Now().Add(antivirusTime)
 	} else if time.Now().After(s.avStop) {
-		s.avClosed = true
-		s.rep.Warnings = append(s.rep.Warnings, "Vérification par Microsoft Defender incomplète : elle prenait trop de temps.")
+		s.closeAntivirus("incomplète : elle prenait trop de temps.")
 		return ""
 	}
 	t, err := s.sys.Antivirus(path)
-	if err != nil && !errors.Is(err, sysapi.ErrNotExist) {
-		s.avClosed = true
-		s.rep.Warnings = append(s.rep.Warnings, "Vérification par Microsoft Defender impossible ou interrompue, par exemple parce qu'un autre antivirus le remplace. "+err.Error())
+	s.threats[key] = t
+	if err == nil || errors.Is(err, sysapi.ErrNotExist) {
+		return t
+	}
+	// One file must not be able to stop the checks of the others: see whether
+	// the antivirus still answers about a program of Windows.
+	if _, e := s.sys.Antivirus(winpath.Join(s.sys.Env.Windows, "explorer.exe")); e != nil && !errors.Is(e, sysapi.ErrNotExist) {
+		s.closeAntivirus("impossible, par exemple parce qu'un autre antivirus le remplace. " + e.Error())
 		return ""
 	}
-	s.threats[key] = t
-	return t
+	s.rep.Errors = append(s.rep.Errors, "Non vérifié par Microsoft Defender : "+path+" : "+err.Error())
+	return ""
 }
 
 // downloads reports the installers that the antivirus knows. It runs last: it

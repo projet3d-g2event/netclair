@@ -69,7 +69,7 @@ func New() (*sysapi.System, error) {
 		env.Warnings = append(env.Warnings, "NetClair s'exécute avec un autre compte que celui de la session Windows. Les réglages personnels analysés (proxy, démarrage, navigateurs) sont ceux de cet autre compte.")
 	}
 	return &sysapi.System{Env: env, FS: files{}, Reg: reg{}, Services: services{}, Tasks: tasks{env.Windows},
-		Running: running, ProxyChanged: proxyChanged}, nil
+		Running: running, Antivirus: defender(env.ProgramFiles), ProxyChanged: proxyChanged}, nil
 }
 
 func inDomain() bool {

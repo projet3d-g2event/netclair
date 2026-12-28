@@ -38,8 +38,9 @@ type Machine struct {
 	Links map[string]string
 	// Threats maps a file to what the antivirus sees in it.
 	Threats map[string]string
-	// NoAntivirus makes the antivirus fail.
-	NoAntivirus bool
+	// NoAntivirus makes the antivirus fail, and AntivirusFails only on a file.
+	NoAntivirus    bool
+	AntivirusFails string
 	// ProxyNotified counts the proxy notifications.
 	ProxyNotified int
 	// FailMove makes Move fail, to test error handling.
@@ -77,7 +78,7 @@ func New() (*Machine, *sysapi.System) {
 			return out
 		},
 		Antivirus: func(p string) (string, error) {
-			if m.NoAntivirus {
+			if m.NoAntivirus || (m.AntivirusFails != "" && low(p) == low(m.AntivirusFails)) {
 				return "", fmt.Errorf("antivirus absent (test)")
 			}
 			if _, err := (fsys{m}).Stat(p); err != nil {

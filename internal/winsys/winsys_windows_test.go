@@ -289,6 +289,34 @@ func TestDefender(t *testing.T) {
 	}
 }
 
+// The real program, as New builds it, must report a bad download.
+func TestScanAsksDefender(t *testing.T) {
+	sys, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sys.Antivirus == nil {
+		t.Fatal("Defender n'est pas branché")
+	}
+	sys.Env.Profile = t.TempDir()
+	p := filepath.Join(sys.Env.Profile, "Downloads", "essai.exe")
+	os.Mkdir(filepath.Dir(p), 0o755)
+	eicar := strings.NewReplacer("1", "EICAR", "2", "ANTIVIRUS").Replace(`X5O!P%@AP[4\PZX54(P^)7CC)7}$1-STANDARD-2-TEST-FILE!$H+H*`)
+	if err := os.WriteFile(p, []byte(eicar), 0o644); err != nil {
+		t.Skipf("fichier de test bloqué : %v", err)
+	}
+	if _, err := sys.Antivirus(p); err != nil {
+		t.Skipf("Defender indisponible : %v", err)
+	}
+	rep := scan.Run(sys, rules.Default())
+	for _, f := range rep.Findings {
+		if f.Title == "Fichier signalé : essai.exe" && strings.Contains(f.Advice, "EICAR") {
+			return
+		}
+	}
+	t.Errorf("téléchargement non signalé : %s", rep.Text())
+}
+
 func TestExecutable(t *testing.T) {
 	t.Setenv("SystemRoot", `C:\Windows`)
 	for cmd, want := range map[string]string{
