@@ -131,8 +131,14 @@ func showWindow(ctx context.Context, addr, token string) error {
 
 // runWindow is the process of the window.
 func runWindow() error {
-	if windows.GetCurrentProcessToken().IsElevated() {
-		return errors.New("commande réservée à NetClair")
+	// A limited token still counts as elevated, but its administrators group is
+	// disabled.
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return err
+	}
+	if admin, err := windows.Token(0).IsMember(admins); err != nil || admin {
+		return errors.Join(errors.New("la fenêtre ne doit pas avoir les droits d'administrateur"), err)
 	}
 	var v view
 	if err := json.NewDecoder(os.Stdin).Decode(&v); err != nil {
