@@ -125,6 +125,7 @@ func window(noUpdate, demo bool) error {
 	if err != nil {
 		return err
 	}
+	a.Confirm = confirmWindow
 	a.Install = func(v string, content []byte) error {
 		release, err := replace(v, content)
 		if err != nil {

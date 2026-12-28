@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"netclair/internal/repair"
 	"netclair/internal/rules"
@@ -37,6 +39,11 @@ type App struct {
 	Install func(version string, content []byte) error
 	// Quit ends the program after Install.
 	Quit func()
+	// Confirm asks the user before the interface changes the machine. The
+	// window has no administrator rights, so another program of the user could
+	// control it: its requests alone are not enough. Only the demo can do
+	// without.
+	Confirm func(text string) bool
 
 	work sync.Mutex // one scan, repair or update at a time
 
@@ -151,8 +158,46 @@ func (a *App) Scan() *scan.Report {
 	return rep
 }
 
-// Repair applies findings of the last scan, given by ID.
-func (a *App) Repair(ids []string) (*repair.Session, error) {
+// confirm asks the user about a change that the window wants. With at most
+// maxItems, the text also fits a small screen.
+func (a *App) confirm(question string, items []string) error {
+	if a.Confirm == nil {
+		if a.Demo {
+			return nil
+		}
+		return errors.New("confirmation impossible")
+	}
+	const maxItems, maxText = 12, 160
+	var b strings.Builder
+	b.WriteString(question + "\n")
+	for i, item := range items {
+		if i == maxItems {
+			fmt.Fprintf(&b, "\n… et %d autre(s), non affiché(s) ici", len(items)-i)
+			break
+		}
+		// Names come from the machine: they must not imitate other lines.
+		r := []rune(strings.Map(func(c rune) rune {
+			if unicode.IsPrint(c) {
+				return c
+			}
+			return '?'
+		}, item))
+		if len(r) > maxText {
+			r = append(r[:maxText], '…')
+		}
+		b.WriteString("\n• " + string(r))
+	}
+	if !a.Confirm(b.String()) {
+		return errors.New("Annulé : rien n'a été modifié.")
+	}
+	return nil
+}
+
+// Repair applies findings of the last scan, given by ID. The caller has asked
+// the user.
+func (a *App) Repair(ids []string) (*repair.Session, error) { return a.repair(ids, false) }
+
+func (a *App) repair(ids []string, ask bool) (*repair.Session, error) {
 	a.work.Lock()
 	defer a.work.Unlock()
 	a.mu.Lock()
@@ -166,12 +211,19 @@ func (a *App) Repair(ids []string) (*repair.Session, error) {
 		byID[f.ID] = f
 	}
 	var chosen []scan.Finding
+	var items []string
 	for _, id := range ids {
 		f, ok := byID[id]
 		if !ok {
 			return nil, fmt.Errorf("élément inconnu : %s", id)
 		}
 		chosen = append(chosen, f)
+		items = append(items, f.Title+" : "+f.Detail)
+	}
+	if ask {
+		if err := a.confirm(fmt.Sprintf("Réparer %d élément(s) ? Vous pourrez annuler depuis l'onglet Quarantaine.", len(items)), items); err != nil {
+			return nil, err
+		}
 	}
 	s, err := a.engine().Repair(chosen)
 	if s != nil {
@@ -187,10 +239,29 @@ func (a *App) engine() *repair.Engine { return &repair.Engine{Sys: a.Sys} }
 // Sessions lists the past repairs.
 func (a *App) Sessions() ([]*repair.Session, error) { return a.engine().Sessions() }
 
-// Restore undoes a repair.
+// Restore undoes a repair. The caller has asked the user.
 func (a *App) Restore(id string, records []int) (*repair.Session, error) {
+	return a.restore(id, records, false)
+}
+
+func (a *App) restore(id string, records []int, ask bool) (*repair.Session, error) {
 	a.work.Lock()
 	defer a.work.Unlock()
+	if ask {
+		s, err := a.engine().Load(id)
+		if err != nil {
+			return nil, err
+		}
+		var items []string
+		for _, r := range s.Records {
+			if (len(records) == 0 || slices.Contains(records, r.ID)) && (r.State == repair.Done || r.State == repair.Pending) {
+				items = append(items, r.Title+" : "+r.Text)
+			}
+		}
+		if err := a.confirm(fmt.Sprintf("Restaurer %d élément(s) ? Ce que NetClair a neutralisé sera de nouveau actif.", len(items)), items); err != nil {
+			return nil, err
+		}
+	}
 	s, err := a.engine().Restore(id, records)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -257,7 +328,7 @@ func (a *App) handler(host, token string) http.Handler {
 	}
 	api("GET /api/state", func(*http.Request) (any, error) {
 		set := a.currentRules()
-		return map[string]any{"version": a.Version, "demo": a.Demo, "rules": set.Version, "rules_date": set.Date, "update": a.Status()}, nil
+		return map[string]any{"version": a.Version, "demo": a.Demo, "rules": set.Version, "rules_date": set.Date, "update": a.Status(), "confirms": a.Confirm != nil}, nil
 	})
 	api("POST /api/scan", func(*http.Request) (any, error) { return a.Scan(), nil })
 	api("POST /api/repair", func(r *http.Request) (any, error) {
@@ -267,7 +338,7 @@ func (a *App) handler(host, token string) http.Handler {
 		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
 			return nil, err
 		}
-		return a.Repair(q.IDs)
+		return a.repair(q.IDs, true)
 	})
 	api("GET /api/sessions", func(*http.Request) (any, error) { return a.Sessions() })
 	api("POST /api/restore", func(r *http.Request) (any, error) {
@@ -278,7 +349,7 @@ func (a *App) handler(host, token string) http.Handler {
 		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
 			return nil, err
 		}
-		return a.Restore(q.ID, q.Records)
+		return a.restore(q.ID, q.Records, true)
 	})
 	api("GET /api/report", func(*http.Request) (any, error) { return a.reportText(), nil })
 	api("POST /api/update", func(*http.Request) (any, error) {

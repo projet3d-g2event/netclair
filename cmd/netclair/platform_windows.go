@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -76,6 +77,19 @@ func fatal(msg string) {
 	windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONERROR)
 }
 
+// confirmWindow asks the user in a window of this process: Windows does not let
+// programs without administrator rights answer it.
+func confirmWindow(text string) bool {
+	t, err := windows.UTF16PtrFromString(text)
+	if err != nil {
+		return false
+	}
+	title, _ := windows.UTF16PtrFromString("NetClair")
+	const yes = 6
+	r, _ := windows.MessageBox(0, t, title, windows.MB_YESNO|windows.MB_DEFBUTTON2|windows.MB_ICONWARNING|windows.MB_SETFOREGROUND|windows.MB_TOPMOST)
+	return r == yes
+}
+
 // view is what the window needs. It goes through a pipe, since other programs
 // of the user can read a command line.
 type view struct{ Addr, Token, Dir string }
@@ -105,7 +119,10 @@ func showWindow(ctx context.Context, addr, token string) error {
 	var failure bytes.Buffer
 	cmd := exec.Command(exe, windowCommand)
 	// The manifest asks for an administrator. This tells Windows not to.
-	cmd.Env = append(os.Environ(), "__COMPAT_LAYER=RunAsInvoker")
+	// The user can set WEBVIEW2_ variables that open the browser to others.
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool {
+		return strings.HasPrefix(strings.ToUpper(v), "WEBVIEW2_")
+	}), "__COMPAT_LAYER=RunAsInvoker")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(limited), CreationFlags: windows.CREATE_NO_WINDOW}
 	cmd.Stdout = &failure
 	in, err := cmd.StdinPipe()

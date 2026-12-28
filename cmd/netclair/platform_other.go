@@ -32,6 +32,8 @@ func fatal(msg string) {
 	os.Exit(1)
 }
 
+var confirmWindow func(string) bool // the page asks
+
 func runWindow() error { return errors.New("commande réservée à Windows") }
 
 func showWindow(_ context.Context, addr, token string) error {

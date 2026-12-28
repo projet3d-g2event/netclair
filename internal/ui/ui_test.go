@@ -87,6 +87,45 @@ func TestScanAndRepair(t *testing.T) {
 	}
 }
 
+// The window alone cannot change the machine.
+func TestConfirm(t *testing.T) {
+	a := newApp(t)
+	a.Demo = false
+	h := a.handler(host, "secret")
+	f := a.Scan().Findings[0]
+	fix := `{"ids":["` + f.ID + `"]}`
+	if _, body := call(t, h, "POST", "/api/repair", fix, nil); !strings.Contains(body, "confirmation impossible") {
+		t.Errorf("réparation sans confirmation possible : %s", body)
+	}
+	answer, asked := false, ""
+	a.Confirm = func(text string) bool { asked = text; return answer }
+	if _, body := call(t, h, "POST", "/api/repair", fix, nil); !strings.Contains(body, "Annulé") || a.last != nil {
+		t.Errorf("réparation refusée : %s", body)
+	}
+	if !strings.Contains(asked, f.Title) || !strings.Contains(asked, f.Detail) {
+		t.Errorf("question : %s", asked)
+	}
+	answer = true
+	if _, body := call(t, h, "POST", "/api/repair", fix, nil); !strings.Contains(body, `"state":"done"`) {
+		t.Fatalf("réparation acceptée : %s", body)
+	}
+	answer = false
+	undo := `{"id":"` + a.last.ID + `"}`
+	if _, body := call(t, h, "POST", "/api/restore", undo, nil); !strings.Contains(body, "Annulé") || !strings.Contains(asked, f.Title) {
+		t.Errorf("restauration refusée : %s", body)
+	}
+	answer = true
+	if _, body := call(t, h, "POST", "/api/restore", undo, nil); !strings.Contains(body, `"state":"restored"`) {
+		t.Errorf("restauration acceptée : %s", body)
+	}
+
+	items := make([]string, 20)
+	items[0] = "a\n• faux\u202e" + strings.Repeat("x", 500)
+	if err := a.confirm("Question", items); err != nil || strings.Contains(asked, "\n• faux") || strings.Contains(asked, "\u202e") || !strings.Contains(asked, "8 autre(s)") || len(asked) > 1000 {
+		t.Errorf("texte : %v %q", err, asked)
+	}
+}
+
 // The whole automatic update: rules, then program, then restart.
 func TestAutomaticUpdate(t *testing.T) {
 	key, _ := mldsa.GenerateKey(update.Algorithm())

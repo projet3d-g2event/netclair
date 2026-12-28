@@ -83,7 +83,7 @@ dialog h2 { margin-top: 0; font-size: 18px; } dialog .bar { justify-content: fle
 "use strict";
 const token = window.netclairToken || location.hash.slice(1);
 const $ = (s) => document.querySelector(s);
-let findings = [], busy = false, updating = false, tab = "scan";
+let findings = [], busy = false, updating = false, tab = "scan", confirms = false;
 
 // Text from the machine is only ever inserted as text, never as HTML.
 function el(tag, cls, text, ...children) {
@@ -115,6 +115,7 @@ async function run(fn) {
   busy = false; refresh();
 }
 function ask(title, text, yes) {
+  if (confirms) return true; // NetClair asks in a window of its own
   const d = $("#confirm");
   d.querySelector("h2").textContent = title;
   d.querySelector("p").textContent = text;
@@ -214,7 +215,7 @@ document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
 async function poll() {
   try {
     const { data: s } = await api("GET", "state");
-    updating = s.update.busy;
+    updating = s.update.busy; confirms = s.confirms;
     $("#state").textContent = `Version ${s.version}, règles v${s.rules} (${s.rules_date}). ${s.update.message}`;
     $("#update").hidden = !s.update.enabled;
     refresh();
