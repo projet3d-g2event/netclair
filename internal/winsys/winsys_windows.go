@@ -1,0 +1,409 @@
+// Package winsys implements sysapi on a real Windows machine.
+package winsys
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+
+	"netclair/internal/sysapi"
+	"netclair/internal/winpath"
+)
+
+func wrap(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s : %w", what, sysapi.ErrNotExist)
+	}
+	return fmt.Errorf("%s : %w", what, err)
+}
+
+// New describes this machine and the current user.
+func New() (*sysapi.System, error) {
+	var env sysapi.Env
+	for _, f := range []struct {
+		id  *windows.KNOWNFOLDERID
+		dst *string
+	}{
+		{windows.FOLDERID_Windows, &env.Windows}, {windows.FOLDERID_ProgramFiles, &env.ProgramFiles},
+		{windows.FOLDERID_ProgramFilesX86, &env.ProgramFilesX86}, {windows.FOLDERID_ProgramData, &env.ProgramData},
+		{windows.FOLDERID_Profile, &env.Profile}, {windows.FOLDERID_Public, &env.Public},
+		{windows.FOLDERID_RoamingAppData, &env.AppData}, {windows.FOLDERID_LocalAppData, &env.LocalAppData},
+		{windows.FOLDERID_LocalAppDataLow, &env.LocalLow},
+	} {
+		p, err := windows.KnownFolderPath(f.id, 0)
+		if err != nil {
+			return nil, fmt.Errorf("dossier système introuvable : %w", err)
+		}
+		*f.dst = winpath.Clean(p)
+	}
+	env.SystemDrive = filepath.VolumeName(env.Windows)
+	env.Temp = winpath.Clean(os.TempDir())
+	for _, id := range []*windows.KNOWNFOLDERID{windows.FOLDERID_Desktop, windows.FOLDERID_PublicDesktop,
+		windows.FOLDERID_StartMenu, windows.FOLDERID_CommonStartMenu, windows.FOLDERID_QuickLaunch} {
+		if p, err := windows.KnownFolderPath(id, 0); err == nil {
+			env.ShortcutDirs = append(env.ShortcutDirs, winpath.Clean(p))
+		}
+	}
+	env.Managed = inDomain()
+	if other, err := otherUser(); err != nil {
+		env.Warnings = append(env.Warnings, "Impossible de vérifier quel utilisateur est connecté : "+err.Error())
+	} else if other {
+		env.Warnings = append(env.Warnings, "NetClair s'exécute avec un autre compte que celui de la session Windows. Les réglages personnels analysés (proxy, démarrage, navigateurs) sont ceux de cet autre compte.")
+	}
+	return &sysapi.System{Env: env, FS: files{}, Reg: reg{}, Services: services{}, Tasks: tasks{env.Windows},
+		Running: running, ProxyChanged: proxyChanged}, nil
+}
+
+func inDomain() bool {
+	var name *uint16
+	var status uint32
+	if err := windows.NetGetJoinInformation(nil, &name, &status); err != nil {
+		return false
+	}
+	defer windows.NetApiBufferFree((*byte)(unsafe.Pointer(name)))
+	return status == windows.NetSetupDomainName
+}
+
+// otherUser reports whether the desktop belongs to another account, as when
+// UAC asked for an administrator's password.
+func otherUser() (bool, error) {
+	shell := windows.GetShellWindow()
+	if shell == 0 {
+		return false, nil // no desktop
+	}
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(shell, &pid); err != nil {
+		return false, err
+	}
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(p)
+	var t windows.Token
+	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &t); err != nil {
+		return false, err
+	}
+	defer t.Close()
+	desktop, err := t.GetTokenUser()
+	if err != nil {
+		return false, err
+	}
+	me, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return false, err
+	}
+	return !desktop.User.Sid.Equals(me.User.Sid), nil
+}
+
+// SecureDir creates a folder that only administrators can use. The quarantine
+// is there: another account must not be able to change what a restore writes.
+func SecureDir(path string) error {
+	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if err != nil {
+		return err
+	}
+	sa := &windows.SecurityAttributes{SecurityDescriptor: sd}
+	sa.Length = uint32(unsafe.Sizeof(*sa))
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	err = windows.CreateDirectory(p, sa)
+	if err == nil || !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return wrap(path, err)
+	}
+	attrs, err := windows.GetFileAttributes(p)
+	if err != nil {
+		return wrap(path, err)
+	}
+	cur, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return wrap(path, err)
+	}
+	owner, _, err := cur.Owner()
+	if err != nil {
+		return wrap(path, err)
+	}
+	control, _, err := cur.Control()
+	if err != nil {
+		return wrap(path, err)
+	}
+	// Without a protected DACL the folder has the permissions of ProgramData,
+	// where any account can create files.
+	if attrs&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || control&windows.SE_DACL_PROTECTED == 0 || attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		(!owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) && !owner.IsWellKnown(windows.WinLocalSystemSid)) {
+		return fmt.Errorf("%s n'a pas été créé par NetClair. Supprimez ou renommez ce dossier, puis relancez", path)
+	}
+	return nil
+}
+
+type files struct{}
+
+func (files) Stat(p string) (sysapi.Entry, error) {
+	i, err := os.Lstat(p)
+	if err != nil {
+		return sysapi.Entry{}, wrap(p, err)
+	}
+	return sysapi.Entry{Name: i.Name(), Dir: i.IsDir()}, nil
+}
+
+func (files) ReadFile(p string) ([]byte, error) {
+	b, err := os.ReadFile(p)
+	return b, wrap(p, err)
+}
+
+// WriteFile writes in place, to keep the permissions and attributes.
+func (files) WriteFile(p string, data []byte) error {
+	i, err := os.Stat(p)
+	flags := os.O_WRONLY | os.O_TRUNC
+	if errors.Is(err, fs.ErrNotExist) {
+		flags |= os.O_CREATE | os.O_EXCL
+	} else if err != nil {
+		return wrap(p, err)
+	} else if i.Mode()&0o200 == 0 { // read-only, as the hosts file often is
+		if err := os.Chmod(p, 0o666); err != nil {
+			return wrap(p, err)
+		}
+		defer os.Chmod(p, 0o444)
+	}
+	f, err := os.OpenFile(p, flags, 0o666)
+	if err != nil {
+		return wrap(p, err)
+	}
+	_, err = f.Write(data)
+	return wrap(p, errors.Join(err, f.Sync(), f.Close()))
+}
+
+func (files) ReadDir(p string) ([]sysapi.Entry, error) {
+	list, err := os.ReadDir(p)
+	if err != nil {
+		return nil, wrap(p, err)
+	}
+	out := make([]sysapi.Entry, len(list))
+	for i, e := range list {
+		out[i] = sysapi.Entry{Name: e.Name(), Dir: e.IsDir()} // false for a junction: never followed
+	}
+	return out, nil
+}
+
+func (files) Move(src, dst string) error { return wrap(src, os.Rename(src, dst)) }
+
+func (files) MkdirAll(p string) error { return wrap(p, os.MkdirAll(p, 0o755)) }
+
+func (files) RealPath(p string) (string, error) {
+	name, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return "", err
+	}
+	h, err := windows.CreateFile(name, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return "", wrap(p, err)
+	}
+	defer windows.CloseHandle(h)
+	buf := make([]uint16, 512)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
+		if err != nil {
+			return "", wrap(p, err)
+		}
+		if int(n) < len(buf) {
+			return winpath.Clean(windows.UTF16ToString(buf[:n])), nil
+		}
+		buf = make([]uint16, n+1)
+	}
+}
+
+type services struct{}
+
+const servicesKey = `HKLM\SYSTEM\CurrentControlSet\Services`
+
+// List reads the registry, because the service manager hides the details of
+// some services.
+func (services) List() ([]sysapi.Service, error) {
+	root := sysapi.Key{Path: servicesKey, View: 64}
+	names, err := reg{}.SubKeys(root)
+	if err != nil {
+		return nil, err
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		return nil, fmt.Errorf("gestionnaire de services : %w", err)
+	}
+	defer m.Disconnect()
+	var out []sysapi.Service
+	for _, name := range names {
+		k := root.Sub(name)
+		get := func(k sysapi.Key, v string) string {
+			val, err := reg{}.GetValue(k, v)
+			if err != nil {
+				return ""
+			}
+			return expand(val.Text())
+		}
+		var typ, start uint32
+		fmt.Sscan(get(k, "Type"), &typ)
+		fmt.Sscan(get(k, "Start"), &start)
+		image := get(k, "ImagePath")
+		if typ&windows.SERVICE_WIN32 == 0 || image == "" {
+			continue // a driver, or not a service
+		}
+		s := sysapi.Service{Name: name, Display: get(k, "DisplayName"), Binary: executable(image), Start: start}
+		if strings.EqualFold(winpath.Base(s.Binary), "svchost.exe") {
+			dll := get(k.Sub("Parameters"), "ServiceDll")
+			if dll == "" {
+				dll = get(k, "ServiceDll")
+			}
+			if dll != "" {
+				s.Binary = dll
+			}
+		}
+		if h, err := openService(m, name, windows.SERVICE_QUERY_STATUS); err == nil {
+			if st, err := h.Query(); err == nil {
+				s.Running = st.State != svc.Stopped
+			}
+			h.Close()
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func expand(s string) string {
+	if x, err := registry.ExpandString(s); err == nil {
+		return x
+	}
+	return s
+}
+
+// executable extracts the program from a service command line.
+func executable(cmd string) string {
+	cmd = strings.TrimPrefix(strings.TrimSpace(cmd), `\??\`)
+	lower := strings.ToLower(cmd)
+	windir := os.Getenv("SystemRoot")
+	if strings.HasPrefix(lower, `\systemroot\`) {
+		cmd = windir + cmd[len(`\systemroot`):]
+	} else if strings.HasPrefix(lower, `system32\`) {
+		cmd = windir + `\` + cmd
+	}
+	if rest, ok := strings.CutPrefix(cmd, `"`); ok {
+		p, _, _ := strings.Cut(rest, `"`)
+		return p
+	}
+	if i := strings.Index(strings.ToLower(cmd)+" ", ".exe "); i >= 0 {
+		return cmd[:i+4]
+	}
+	p, _, _ := strings.Cut(cmd, " ")
+	return p
+}
+
+func openService(m *mgr.Mgr, name string, access uint32) (*mgr.Service, error) {
+	p, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.OpenService(m.Handle, p, access)
+	if err != nil {
+		return nil, fmt.Errorf("service %s : %w", name, err)
+	}
+	return &mgr.Service{Name: name, Handle: h}, nil
+}
+
+func withService(name string, access uint32, fn func(*mgr.Service) error) error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer m.Disconnect()
+	s, err := openService(m, name, access)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return fn(s)
+}
+
+func (services) SetStart(name string, start uint32) error {
+	return withService(name, windows.SERVICE_CHANGE_CONFIG, func(s *mgr.Service) error {
+		return windows.ChangeServiceConfig(s.Handle, windows.SERVICE_NO_CHANGE, start, windows.SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil)
+	})
+}
+
+func (services) Stop(name string) error {
+	return withService(name, windows.SERVICE_STOP|windows.SERVICE_QUERY_STATUS, func(s *mgr.Service) error {
+		st, err := s.Control(svc.Stop)
+		if errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
+			return nil
+		}
+		for range 40 {
+			if err != nil || st.State == svc.Stopped {
+				return err
+			}
+			time.Sleep(250 * time.Millisecond)
+			st, err = s.Query()
+		}
+		return errors.New("le service ne s'arrête pas")
+	})
+}
+
+type tasks struct{ windir string }
+
+func (t tasks) SetEnabled(name string, on bool) error {
+	flag := "/DISABLE"
+	if on {
+		flag = "/ENABLE"
+	}
+	cmd := exec.Command(winpath.Join(t.windir, `System32\schtasks.exe`), "/Change", "/TN", name, flag)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("schtasks : %w : %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func running(exe ...string) []string {
+	if len(exe) == 0 {
+		return nil
+	}
+	h, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return exe // unknown: assume they are running
+	}
+	defer windows.CloseHandle(h)
+	active := map[string]bool{}
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	for err = windows.Process32First(h, &e); err == nil; err = windows.Process32Next(h, &e) {
+		active[strings.ToLower(windows.UTF16ToString(e.ExeFile[:]))] = true
+	}
+	var out []string
+	for _, n := range exe {
+		if active[strings.ToLower(n)] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func proxyChanged() {
+	const settingsChanged, refresh = 39, 37
+	p := windows.NewLazySystemDLL("wininet.dll").NewProc("InternetSetOptionW")
+	p.Call(0, settingsChanged, 0, 0)
+	p.Call(0, refresh, 0, 0)
+}

@@ -1,0 +1,4 @@
+/dist/
+*.syso
+*.key
+.DS_Store

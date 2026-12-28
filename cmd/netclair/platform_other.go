@@ -1,0 +1,37 @@
+//go:build !windows
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"netclair/internal/sysapi"
+)
+
+// Away from Windows only the demo and the update work, for development.
+
+func realSystem() (*sysapi.System, error) {
+	return nil, errors.New("NetClair analyse uniquement Windows. Essayez : netclair demo")
+}
+
+func dataDir() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, "NetClair")
+	return dir, os.MkdirAll(dir, 0o700)
+}
+
+func fatal(msg string) {
+	fmt.Fprintln(os.Stderr, "Erreur :", msg)
+	os.Exit(1)
+}
+
+func showWindow(addr, _ string) error {
+	fmt.Println("Interface :", addr)
+	select {}
+}

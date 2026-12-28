@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetClair</title>
+<style nonce="{{NONCE}}">
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f6f5, #15191a); --panel: light-dark(#fff, #1e2425); --line: light-dark(#d9dfdd, #333c3d);
+  --text: light-dark(#1b2423, #e6ebea); --muted: light-dark(#566361, #9aa8a6);
+  --accent: light-dark(#0b6b5d, #4fc3ae); --on-accent: light-dark(#fff, #06231e);
+  --bad: light-dark(#a8261c, #ff9a8f); --bad-bg: light-dark(#fbe9e7, #41201d);
+  --warn: light-dark(#7a5200, #f0c36a); --warn-bg: light-dark(#fcf2d9, #3a2f15);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+header, footer { background: var(--panel); padding: 12px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+header { border-bottom: 1px solid var(--line); }
+footer { border-top: 1px solid var(--line); }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 15px; margin: 24px 0 8px; }
+nav { display: flex; gap: 4px; margin-right: auto; }
+button { font: inherit; padding: 7px 16px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+button:hover:enabled { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+nav button { border-color: transparent; }
+nav button[aria-selected=true] { color: var(--accent); font-weight: 600; box-shadow: inset 0 -2px var(--accent); border-radius: 6px 6px 0 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#state { color: var(--muted); font-size: 13px; text-align: right; }
+main { flex: 1; overflow: auto; padding: 16px 24px 32px; }
+main > section { max-width: 920px; margin: 0 auto; }
+.empty { text-align: center; padding: 64px 0; color: var(--muted); }
+.note { padding: 10px 14px; border-radius: 6px; margin: 8px 0; background: var(--warn-bg); color: var(--warn); overflow-wrap: anywhere; }
+.note.bad { background: var(--bad-bg); color: var(--bad); }
+.list { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.item { display: flex; gap: 12px; padding: 12px 16px; align-items: flex-start; }
+.item + .item { border-top: 1px solid var(--line); }
+.item input { width: 17px; height: 17px; margin: 3px 0 0; accent-color: var(--accent); flex: none; }
+.item > div { flex: 1; min-width: 0; }
+.item label { font-weight: 600; }
+.tag { font-size: 12px; padding: 1px 8px; border-radius: 4px; background: var(--warn-bg); color: var(--warn); white-space: nowrap; }
+.tag.bad { background: var(--bad-bg); color: var(--bad); }
+.tag.ok { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+.detail { font: 13px/1.45 Consolas, ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
+.advice { font-size: 13.5px; color: var(--muted); }
+details { font-size: 13.5px; } summary { cursor: pointer; color: var(--accent); }
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 Consolas, ui-monospace, monospace; }
+.bar { display: flex; gap: 12px; align-items: center; } .bar h2 { margin-right: auto; }
+#count { margin-right: auto; }
+dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); max-width: 460px; padding: 24px; }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog h2 { margin-top: 0; font-size: 18px; } dialog .bar { justify-content: flex-end; margin-top: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>NetClair</h1>
+  <nav role="tablist">
+    <button role="tab" data-tab="scan" aria-selected="true">Analyse</button>
+    <button role="tab" data-tab="history" aria-selected="false">Quarantaine</button>
+    <button role="tab" data-tab="report" aria-selected="false">Rapport</button>
+  </nav>
+  <div id="state" role="status"></div>
+  <button id="update" hidden>Vérifier</button>
+</header>
+<main>
+  <div id="message" role="alert"></div>
+  <section id="tab-scan"><div id="results"><p class="empty">L'analyse ne modifie rien. Vous choisissez ensuite ce qu'il faut réparer.</p></div></section>
+  <section id="tab-history" hidden></section>
+  <section id="tab-report" hidden><div class="bar"><h2>Rapport</h2><button id="copy">Copier</button></div><pre id="report"></pre></section>
+</main>
+<footer>
+  <span id="count"></span>
+  <button id="scan" class="primary">Analyser</button>
+  <button id="repair" class="primary" hidden>Réparer la sélection</button>
+</footer>
+<dialog id="confirm"><h2></h2><p></p><div class="bar"><button value="no">Annuler</button><button value="yes" class="primary"></button></div></dialog>
+
+<script nonce="{{NONCE}}">
+"use strict";
+const token = location.hash.slice(1);
+const $ = (s) => document.querySelector(s);
+let findings = [], busy = false, updating = false, tab = "scan";
+
+// Text from the machine is only ever inserted as text, never as HTML.
+function el(tag, cls, text, ...children) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  e.append(...children);
+  return e;
+}
+async function api(method, path, body) {
+  const r = await fetch("/api/" + path, { method, headers: { "X-NetClair-Token": token }, body: body && JSON.stringify(body) });
+  if (!r.ok) throw new Error("Interface inaccessible (" + r.status + "). Relancez NetClair.");
+  return r.json();
+}
+function message(text, bad) { $("#message").replaceChildren(...(text ? [el("div", "note" + (bad ? " bad" : ""), text)] : [])); }
+function refresh() {
+  const n = document.querySelectorAll(".pick:checked").length;
+  $("#scan").disabled = busy || updating;
+  $("#repair").disabled = busy || updating || n === 0;
+  $("#update").disabled = busy || updating;
+  $("#repair").hidden = !findings.some((f) => f.actions.length);
+  $("#scan").className = $("#repair").hidden ? "primary" : "";
+  $("#count").textContent = findings.length ? `${findings.length} élément${findings.length > 1 ? "s" : ""}, ${n} sélectionné${n > 1 ? "s" : ""}` : "";
+  $("footer").hidden = tab !== "scan";
+}
+async function run(fn) {
+  busy = true; refresh(); message("");
+  try { await fn(); } catch (e) { message(e.message, true); }
+  busy = false; refresh();
+}
+function ask(title, text, yes) {
+  const d = $("#confirm");
+  d.querySelector("h2").textContent = title;
+  d.querySelector("p").textContent = text;
+  const [no, ok] = d.querySelectorAll("button");
+  ok.textContent = yes;
+  return new Promise((done) => {
+    no.onclick = () => d.close("no"); ok.onclick = () => d.close("yes");
+    d.onclose = () => done(d.returnValue === "yes");
+    d.returnValue = "no"; d.showModal(); no.focus();
+  });
+}
+
+function showResults(rep) {
+  findings = rep.findings;
+  const out = [];
+  for (const w of rep.warnings) out.push(el("div", "note", w));
+  if (rep.errors.length) {
+    const d = el("details", "", null, el("summary", "", `${rep.errors.length} zone(s) non analysée(s)`));
+    for (const e of rep.errors) d.append(el("div", "detail", e));
+    out.push(d);
+  }
+  if (!findings.length) out.push(el("p", "empty", "Aucun élément trouvé."));
+  const groups = Map.groupBy(findings, (f) => f.category);
+  for (const [name, list] of groups) {
+    const box = el("div", "list");
+    for (const f of list) {
+      const check = el("input", "pick");
+      check.type = "checkbox"; check.id = f.id; check.onchange = refresh;
+      check.disabled = !f.actions.length; check.checked = f.level === "detecte" && !check.disabled;
+      const label = el("label", "", f.title); label.htmlFor = f.id;
+      const body = el("div", "", null, label, el("div", "detail", f.detail));
+      if (f.advice) body.append(el("div", "advice", f.advice));
+      box.append(el("div", "item", null, check, body, el("span", f.level === "detecte" ? "tag bad" : "tag", f.level === "detecte" ? "Détecté" : "À vérifier")));
+    }
+    out.push(el("h2", "", name), box);
+  }
+  $("#results").replaceChildren(...out);
+}
+const doScan = async () => {
+  $("#results").replaceChildren(el("p", "empty", "Analyse en cours…")); findings = []; refresh();
+  showResults((await api("POST", "scan")).data);
+};
+$("#scan").onclick = () => run(doScan);
+$("#repair").onclick = async () => {
+  const ids = [...document.querySelectorAll(".pick:checked")].map((c) => c.id);
+  if (!await ask("Réparer la sélection ?", `${ids.length} élément(s) seront modifiés. Tout pourra être annulé depuis l'onglet Quarantaine.`, "Réparer")) return;
+  run(async () => {
+    const r = await api("POST", "repair", { ids });
+    if (r.error) { message(r.error, true); return; }
+    const failed = r.data.records.filter((x) => x.state !== "done");
+    await doScan();
+    message(failed.length ? "Échecs : " + failed.map((x) => `${x.title} (${x.error})`).join(" ; ")
+      : `Réparation terminée : ${r.data.records.length} modification(s). Un redémarrage du PC est conseillé.`, failed.length > 0);
+  });
+};
+
+const states = { done: ["Réparé", "tag ok"], restored: ["Restauré", "tag ok"], failed: ["Échec", "tag bad"], pending: ["Interrompu", "tag"] };
+async function showHistory() {
+  const r = await api("GET", "sessions"), out = [];
+  if (r.error) message(r.error, true);
+  if (!r.data?.length) out.push(el("p", "empty", "Aucune réparation pour le moment."));
+  for (const s of r.data ?? []) {
+    const active = (x) => x.state === "done" || x.state === "pending";
+    const restore = async (records, text) => {
+      if (!await ask("Restaurer ?", text, "Restaurer")) return;
+      run(async () => { const r = await api("POST", "restore", { id: s.id, records }); await showHistory(); if (r.error) message(r.error, true); });
+    };
+    const all = el("button", "", "Tout restaurer");
+    all.hidden = !s.records.some(active);
+    all.onclick = () => restore([], "Toutes les modifications de cette réparation seront annulées.");
+    const box = el("div", "list");
+    for (const x of s.records) {
+      const b = el("button", "", "Restaurer"); b.hidden = !active(x);
+      b.onclick = () => restore([x.id], x.text);
+      const body = el("div", "", null, el("label", "", x.title), el("div", "detail", x.text));
+      if (x.error) body.append(el("div", "advice", x.error));
+      box.append(el("div", "item", null, body, el("span", states[x.state][1], states[x.state][0]), b));
+    }
+    out.push(el("div", "bar", null, el("h2", "", "Réparation du " + new Date(s.created).toLocaleString("fr-FR")), all), box);
+  }
+  $("#tab-history").replaceChildren(...out);
+}
+async function showReport() { $("#report").textContent = (await api("GET", "report")).data; }
+$("#copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#report").textContent); $("#copy").textContent = "Copié"; }
+  catch { getSelection().selectAllChildren($("#report")); $("#copy").textContent = "Texte sélectionné : Ctrl+C"; }
+  setTimeout(() => { $("#copy").textContent = "Copier"; }, 2000);
+};
+
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll("nav button").forEach((x) => x.setAttribute("aria-selected", x === b));
+  document.querySelectorAll("main > section").forEach((s) => { s.hidden = s.id !== "tab-" + tab; });
+  if (tab !== "scan") run(tab === "history" ? showHistory : showReport); else { message(""); refresh(); }
+});
+
+async function poll() {
+  try {
+    const { data: s } = await api("GET", "state");
+    updating = s.update.busy;
+    $("#state").textContent = `Version ${s.version}, règles v${s.rules} (${s.rules_date}). ${s.update.message}`;
+    $("#update").hidden = !s.update.enabled;
+    refresh();
+    setTimeout(poll, updating ? 500 : 5000);
+  } catch (e) { message(e.message, true); }
+}
+$("#update").onclick = () => { api("POST", "update").catch((e) => message(e.message, true)); setTimeout(poll, 200); };
+poll();
+</script>
+</body>
+</html>

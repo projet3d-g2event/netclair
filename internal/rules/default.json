@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "version": 1,
+  "date": "2026-12-28",
+  "families": [
+    {
+      "name": "Search Protect (ORBTR)",
+      "verified": true,
+      "sources": ["https://forums.spybot.info/threads/manual-removal-guide-for-conduit-searchprotect.71968"],
+      "paths": ["%ProgramFiles%\\ORBTR"],
+      "registry": ["HKLM\\SOFTWARE\\ORBTR"],
+      "services": ["Orbiter"]
+    },
+    {
+      "name": "Conduit Search",
+      "verified": true,
+      "sources": [
+        "https://malwaretips.com/blogs/search-protect-by-conduit-removal/",
+        "https://forums.spybot.info/threads/manual-removal-guide-for-conduit-searchprotect.71968"
+      ],
+      "domains": ["search.conduit.com"]
+    },
+    {
+      "name": "Conduit Engine",
+      "verified": true,
+      "sources": ["https://trendmicro.com/vinfo/br/threat-encyclopedia/malware/pua.win32.conduit.gq"],
+      "paths": ["%ProgramFiles%\\ConduitEngine"],
+      "registry": ["HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{30F9B915-B755-4826-820B-08FBA6BD249D}"]
+    },
+    {
+      "name": "Search Protect (Client Connect)",
+      "verified": false,
+      "sources": ["https://www.bleepingcomputer.com/virus-removal/remove-search-protect"],
+      "paths": ["%ProgramFiles%\\SearchProtect", "%SystemDrive%\\SearchProtect", "%LocalLow%\\Conduit"],
+      "registry": ["HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SearchProtect"],
+      "services": ["CltMngSvc"]
+    },
+    {
+      "name": "Wajam",
+      "verified": false,
+      "sources": ["https://www.bleepingcomputer.com/forums/t/606056/windows-7-computer-acting-slow/"],
+      "services": ["WajamUpdater"]
+    },
+    {
+      "name": "MyWebSearch",
+      "verified": false,
+      "sources": ["https://www.bleepingcomputer.com/forums/t/606056/windows-7-computer-acting-slow/"],
+      "services": ["MyWebSearchService"]
+    },
+    {
+      "name": "Programmes signalés par MalwareTips",
+      "verified": false,
+      "sources": ["https://malwaretips.com/blogs/search-protect-by-conduit-removal/"],
+      "programs": ["Search Protect", "Client-Connect_uninstaller", "DNS Unlocker", "Cinema Plus", "Price Minus", "SalesPlus", "TakeSave", "Save Daily Deals", "Savefier", "HostSecurePlugin"]
+    }
+  ]
+}

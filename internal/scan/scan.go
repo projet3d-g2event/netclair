@@ -1,0 +1,536 @@
+// Package scan looks for unwanted programs and hijacked settings. It never
+// changes anything.
+package scan
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf16"
+
+	"netclair/internal/guard"
+	"netclair/internal/rules"
+	"netclair/internal/sysapi"
+	"netclair/internal/winpath"
+)
+
+// Level says how sure a finding is.
+type Level string
+
+const (
+	// Detected is a match with a verified rule.
+	Detected Level = "detecte"
+	// Check is a heuristic or an unverified rule: often legitimate.
+	Check Level = "verifier"
+)
+
+// Finding is one result.
+type Finding struct {
+	ID       string         `json:"id"`
+	Category string         `json:"category"`
+	Level    Level          `json:"level"`
+	Family   string         `json:"family,omitempty"`
+	Title    string         `json:"title"`
+	Detail   string         `json:"detail"`
+	Advice   string         `json:"advice,omitempty"`
+	Actions  []guard.Action `json:"actions"`
+	// Browsers must be closed before the repair.
+	Browsers []string `json:"browsers,omitempty"`
+}
+
+// Report is the result of a scan.
+type Report struct {
+	Date         time.Time `json:"date"`
+	RulesVersion int       `json:"rules_version"`
+	Findings     []Finding `json:"findings"`
+	Warnings     []string  `json:"warnings"`
+	Errors       []string  `json:"errors"`
+}
+
+type scanner struct {
+	sys   *sysapi.System
+	rules *rules.Set
+	rep   *Report
+	seen  map[string]bool
+}
+
+// Run scans the machine.
+func Run(sys *sysapi.System, set *rules.Set) *Report {
+	s := &scanner{sys: sys, rules: set, seen: map[string]bool{}, rep: &Report{
+		Date: time.Now(), RulesVersion: set.Version,
+		Findings: []Finding{}, Errors: []string{}, Warnings: append([]string{}, sys.Env.Warnings...),
+	}}
+	if sys.Env.Managed {
+		s.rep.Warnings = append(s.rep.Warnings, "Ce PC fait partie d'un domaine : proxy et stratégies sont sans doute voulus par l'entreprise.")
+	}
+	for _, f := range []func(){
+		s.knownItems, s.programs, s.services, s.startup, s.tasks, s.proxy, s.hosts, s.dns,
+		s.policies, s.externalExtensions, s.chromium, s.firefox, s.shortcuts,
+	} {
+		f()
+	}
+	sort.SliceStable(s.rep.Findings, func(i, j int) bool {
+		return s.rep.Findings[i].Level == Detected && s.rep.Findings[j].Level != Detected
+	})
+	return s.rep
+}
+
+// fail records an error, unless the item simply does not exist.
+func (s *scanner) fail(err error) bool {
+	if err == nil {
+		return false
+	}
+	if !errors.Is(err, sysapi.ErrNotExist) {
+		s.rep.Errors = append(s.rep.Errors, err.Error())
+	}
+	return true
+}
+
+func (s *scanner) add(f Finding) {
+	for _, a := range f.Actions {
+		if err := guard.Check(s.sys, a); err != nil {
+			f.Actions = nil
+			f.Advice = strings.TrimSpace(f.Advice + " Pas de réparation automatique : " + err.Error() + ".")
+			break
+		}
+	}
+	if f.Actions == nil {
+		f.Actions = []guard.Action{}
+	}
+	key, err := json.Marshal([]any{f.Category, f.Title, f.Detail, f.Actions})
+	if err != nil {
+		s.fail(err)
+		return
+	}
+	sum := sha256.Sum256(key)
+	f.ID = hex.EncodeToString(sum[:8])
+	if !s.seen[f.ID] {
+		s.seen[f.ID] = true
+		s.rep.Findings = append(s.rep.Findings, f)
+	}
+}
+
+// addFamily adds a finding that matches a rule.
+func (s *scanner) addFamily(fam *rules.Family, f Finding) {
+	f.Family, f.Level = fam.Name, Check
+	if fam.Verified {
+		f.Level = Detected
+	}
+	s.add(f)
+}
+
+var urlHost = regexp.MustCompile(`(?i)\b(?:https?|wss?)://([^/\s"'\\:;,?#]+)`)
+
+func hasDomain(host string, domains []string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, d := range domains {
+		if d = strings.ToLower(d); host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
+// familyOf finds the rule whose domain or folder appears in a text.
+func (s *scanner) familyOf(text string) *rules.Family {
+	lower := strings.ToLower(text)
+	hosts := urlHost.FindAllStringSubmatch(text, -1)
+	for i := range s.rules.Families {
+		f := &s.rules.Families[i]
+		for _, h := range hosts {
+			if hasDomain(h[1], f.Domains) {
+				return f
+			}
+		}
+		for _, p := range f.Paths {
+			for _, full := range s.sys.Env.Expand(p) {
+				if strings.Contains(lower, strings.ToLower(full)+`\`) {
+					return f
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func contains(list []string, v string) bool {
+	for _, e := range list {
+		if strings.EqualFold(e, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// views returns the registry views where a path can differ.
+func views(path string) []int {
+	if strings.HasPrefix(strings.ToUpper(path), `HKLM\SOFTWARE\`) && !strings.HasPrefix(strings.ToUpper(path), `HKLM\SOFTWARE\POLICIES\`) {
+		return []int{64, 32}
+	}
+	return []int{64}
+}
+
+func (s *scanner) knownItems() {
+	for i := range s.rules.Families {
+		fam := &s.rules.Families[i]
+		for _, p := range fam.Paths {
+			for _, full := range s.sys.Env.Expand(p) {
+				if _, err := s.sys.FS.Stat(full); s.fail(err) {
+					continue
+				}
+				s.addFamily(fam, Finding{Category: "Dossiers", Title: "Dossier de " + fam.Name, Detail: full,
+					Actions: []guard.Action{{Kind: guard.Move, Path: full}}})
+			}
+		}
+		for _, p := range fam.Registry {
+			for _, v := range views(p) {
+				k := sysapi.Key{Path: p, View: v}
+				if _, err := s.sys.Reg.Values(k); s.fail(err) {
+					continue
+				}
+				s.addFamily(fam, Finding{Category: "Registre", Title: "Clé de " + fam.Name, Detail: k.String(),
+					Actions: []guard.Action{{Kind: guard.RegKeyDelete, Key: k}}})
+			}
+		}
+	}
+}
+
+func (s *scanner) programs() {
+	for _, root := range []string{"HKLM", "HKCU"} {
+		path := root + `\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
+		for _, v := range views(path) {
+			k := sysapi.Key{Path: path, View: v}
+			subs, err := s.sys.Reg.SubKeys(k)
+			if s.fail(err) {
+				continue
+			}
+			for _, sub := range subs {
+				name, err := s.sys.Reg.GetValue(k.Sub(sub), "DisplayName")
+				if s.fail(err) {
+					continue
+				}
+				for i := range s.rules.Families {
+					if fam := &s.rules.Families[i]; contains(fam.Programs, strings.TrimSpace(name.Text())) {
+						s.addFamily(fam, Finding{Category: "Programmes", Title: "Programme installé : " + name.Text(), Detail: k.Sub(sub).String(),
+							Advice: "À désinstaller depuis Paramètres > Applications."})
+					}
+				}
+			}
+		}
+	}
+}
+
+func (s *scanner) services() {
+	list, err := s.sys.Services.List()
+	if s.fail(err) {
+		return
+	}
+	for _, sv := range list {
+		if sv.Start == sysapi.StartDisabled {
+			continue
+		}
+		fam := s.familyOf(sv.Binary)
+		for i := range s.rules.Families {
+			if contains(s.rules.Families[i].Services, sv.Name) {
+				fam = &s.rules.Families[i]
+			}
+		}
+		f := Finding{Category: "Services", Title: "Service " + sv.Name, Detail: sv.Display + " : " + sv.Binary,
+			Actions: []guard.Action{{Kind: guard.ServiceDisable, Name: sv.Name}}}
+		if fam != nil {
+			s.addFamily(fam, f)
+		} else if s.inTemp(sv.Binary) {
+			f.Level, f.Advice = Check, "Ce service s'exécute depuis un dossier temporaire."
+			s.add(f)
+		}
+	}
+}
+
+func (s *scanner) startup() {
+	for _, root := range []string{"HKLM", "HKCU"} {
+		for _, name := range []string{"Run", "RunOnce"} {
+			path := root + `\SOFTWARE\Microsoft\Windows\CurrentVersion\` + name
+			for _, view := range views(path) {
+				k := sysapi.Key{Path: path, View: view}
+				vals, err := s.sys.Reg.Values(k)
+				if s.fail(err) {
+					continue
+				}
+				for _, v := range vals {
+					cmd := v.Text()
+					fam := s.familyOf(cmd)
+					for i := range s.rules.Families {
+						if contains(s.rules.Families[i].Run, v.Name) {
+							fam = &s.rules.Families[i]
+						}
+					}
+					f := Finding{Category: "Démarrage", Title: "Lancé au démarrage : " + v.Name, Detail: k.String() + " = " + cmd,
+						Actions: []guard.Action{{Kind: guard.RegDelete, Key: k, ValueName: v.Name, Expect: &v}}}
+					if fam != nil {
+						s.addFamily(fam, f)
+					} else if why := s.suspicious(cmd); why != "" {
+						f.Level, f.Advice = Check, why
+						s.add(f)
+					}
+				}
+			}
+		}
+	}
+}
+
+func (s *scanner) inTemp(cmd string) bool {
+	lower := strings.ToLower(cmd)
+	for _, t := range []string{s.sys.Env.Temp, winpath.Join(s.sys.Env.LocalAppData, "Temp"), winpath.Join(s.sys.Env.Windows, "Temp")} {
+		if t != "" && strings.Contains(lower, strings.ToLower(t)+`\`) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	reMshta      = regexp.MustCompile(`(?i)\bmshta(\.exe)?\b.*(https?:|javascript:|vbscript:)`)
+	rePowerShell = regexp.MustCompile(`(?i)\b(powershell|pwsh)(\.exe)?\b.*(\s-e(nc|ncodedcommand|c)?\s|downloadstring|\biex\b|invoke-expression)`)
+	reScript     = regexp.MustCompile(`(?i)\b[wc]script(\.exe)?\b.*\\(appdata|temp)\\`)
+	reBrowserURL = regexp.MustCompile(`(?i)\b(chrome|msedge|firefox|brave|opera|iexplore|vivaldi|explorer|cmd)(\.exe)?\b.*\bhttps?://`)
+)
+
+// suspicious explains why a command line started by Windows deserves a look.
+func (s *scanner) suspicious(cmd string) string {
+	switch {
+	case reMshta.MatchString(cmd):
+		return "mshta exécute un script web."
+	case rePowerShell.MatchString(cmd):
+		return "PowerShell exécute du code masqué ou téléchargé."
+	case reScript.MatchString(cmd):
+		return "Un script est lancé depuis un dossier utilisateur."
+	case reBrowserURL.MatchString(cmd):
+		return "Une page web s'ouvre automatiquement."
+	case s.inTemp(cmd):
+		return "Le programme est lancé depuis un dossier temporaire."
+	}
+	return ""
+}
+
+func (s *scanner) tasks() {
+	root := winpath.Join(s.sys.Env.Windows, `System32\Tasks`)
+	s.walk(root, 8, func(path string) {
+		rel, _ := winpath.Rel(root, path)
+		if winpath.Within("Microsoft", rel) {
+			return
+		}
+		b, err := s.sys.FS.ReadFile(path)
+		if s.fail(err) {
+			return
+		}
+		enabled, cmd, err := parseTask(b)
+		if err != nil {
+			s.fail(fmt.Errorf("tâche %s : %w", rel, err))
+			return
+		}
+		if !enabled || cmd == "" {
+			return
+		}
+		name := `\` + rel
+		fam := s.familyOf(cmd)
+		for i := range s.rules.Families {
+			if contains(s.rules.Families[i].Tasks, name) {
+				fam = &s.rules.Families[i]
+			}
+		}
+		f := Finding{Category: "Tâches planifiées", Title: "Tâche " + name, Detail: cmd,
+			Actions: []guard.Action{{Kind: guard.TaskDisable, Name: name}}}
+		if fam != nil {
+			s.addFamily(fam, f)
+		} else if why := s.suspicious(cmd); why != "" {
+			f.Level, f.Advice = Check, why
+			s.add(f)
+		}
+	})
+}
+
+func parseTask(b []byte) (enabled bool, cmd string, err error) {
+	if bytes.HasPrefix(b, []byte{0xFF, 0xFE}) {
+		b = b[2:]
+		u := make([]uint16, len(b)/2)
+		for i := range u {
+			u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+		}
+		b = []byte(string(utf16.Decode(u)))
+	}
+	var t struct {
+		Settings struct {
+			Enabled string `xml:"Enabled"`
+		} `xml:"Settings"`
+		Exec []struct {
+			Command   string `xml:"Command"`
+			Arguments string `xml:"Arguments"`
+		} `xml:"Actions>Exec"`
+	}
+	d := xml.NewDecoder(bytes.NewReader(b))
+	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // already decoded
+	if err := d.Decode(&t); err != nil {
+		return false, "", err
+	}
+	var cmds []string
+	for _, e := range t.Exec {
+		cmds = append(cmds, strings.TrimSpace(e.Command+" "+e.Arguments))
+	}
+	return !strings.EqualFold(strings.TrimSpace(t.Settings.Enabled), "false"), strings.Join(cmds, " ; "), nil
+}
+
+// walk calls fn for each file below dir.
+func (s *scanner) walk(dir string, depth int, fn func(path string)) {
+	entries, err := s.sys.FS.ReadDir(dir)
+	if s.fail(err) {
+		return
+	}
+	for _, e := range entries {
+		p := winpath.Join(dir, e.Name)
+		if !e.Dir {
+			fn(p)
+		} else if depth > 0 {
+			s.walk(p, depth-1, fn)
+		}
+	}
+}
+
+func (s *scanner) proxy() {
+	k := sysapi.Key{Path: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings`, View: 64}
+	const advice = "Normal avec un proxy d'entreprise, un VPN, un antivirus ou un bloqueur de publicités. Sinon, à réparer."
+	enable, err := s.sys.Reg.GetValue(k, "ProxyEnable")
+	if !s.fail(err) && enable.Text() == "1" {
+		detail := "ProxyEnable = 1"
+		if server, err := s.sys.Reg.GetValue(k, "ProxyServer"); !s.fail(err) {
+			detail = server.Text()
+		}
+		off := sysapi.DWORDValue("ProxyEnable", 0)
+		s.report(Finding{Category: "Proxy", Title: "Proxy activé", Detail: detail, Advice: advice,
+			Actions: []guard.Action{{Kind: guard.RegSet, Key: k, Set: &off, Expect: &enable}}}, detail)
+	}
+	if pac, err := s.sys.Reg.GetValue(k, "AutoConfigURL"); !s.fail(err) && pac.Text() != "" {
+		s.report(Finding{Category: "Proxy", Title: "Script de configuration de proxy", Detail: pac.Text(), Advice: advice,
+			Actions: []guard.Action{{Kind: guard.RegDelete, Key: k, ValueName: pac.Name, Expect: &pac}}}, pac.Text())
+	}
+}
+
+// report adds a finding, as a rule match when text matches one.
+func (s *scanner) report(f Finding, text string) {
+	if fam := s.familyOf(text); fam != nil {
+		s.addFamily(fam, f)
+		return
+	}
+	f.Level = Check
+	s.add(f)
+}
+
+// Sites whose blocking protects malware.
+var securitySites = []string{
+	"windowsupdate.com", "update.microsoft.com", "windowsupdate.microsoft.com", "wdcp.microsoft.com", "malwarebytes.com", "avast.com",
+	"avg.com", "avira.com", "bitdefender.com", "eset.com", "kaspersky.com", "norton.com", "mcafee.com", "f-secure.com",
+	"virustotal.com", "bleepingcomputer.com", "nicolascoolman.com", "nicolascoolman.eu",
+}
+
+func (s *scanner) hosts() {
+	path := s.sys.Env.HostsFile()
+	b, err := s.sys.FS.ReadFile(path)
+	if s.fail(err) {
+		return
+	}
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		line = bytes.TrimRight(line, "\r")
+		text, _, _ := strings.Cut(strings.TrimPrefix(string(line), "\ufeff"), "#")
+		fields := strings.Fields(text)
+		if len(fields) < 2 {
+			continue
+		}
+		ip, err := netip.ParseAddr(fields[0])
+		if err != nil {
+			continue
+		}
+		f := Finding{Category: "Fichier hosts", Level: Check, Detail: strings.Join(fields, " "),
+			Actions: []guard.Action{{Kind: guard.LineRemove, Path: path, Line: line}}}
+		if ip.IsLoopback() || ip.IsUnspecified() {
+			for _, h := range fields[1:] {
+				if hasDomain(h, securitySites) {
+					f.Title, f.Advice = "Site de sécurité bloqué : "+h, "Un programme malveillant bloque souvent ces sites pour se protéger."
+					s.add(f)
+					break
+				}
+			}
+		} else if !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() {
+			f.Title, f.Advice = "Site redirigé : "+fields[1], "Normal si vous avez ajouté cette ligne vous-même."
+			s.add(f)
+		}
+	}
+}
+
+// Well-known public resolvers.
+var knownDNS = map[string]bool{
+	"1.1.1.1": true, "1.0.0.1": true, "8.8.8.8": true, "8.8.4.4": true, "9.9.9.9": true, "149.112.112.112": true,
+	"208.67.222.222": true, "208.67.220.220": true, "94.140.14.14": true, "94.140.15.15": true,
+}
+
+func (s *scanner) dns() {
+	root := sysapi.Key{Path: `HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces`, View: 64}
+	subs, err := s.sys.Reg.SubKeys(root)
+	if s.fail(err) {
+		return
+	}
+	for _, sub := range subs {
+		v, err := s.sys.Reg.GetValue(root.Sub(sub), "NameServer")
+		if s.fail(err) {
+			continue
+		}
+		for _, a := range strings.FieldsFunc(v.Text(), func(r rune) bool { return r == ',' || r == ' ' }) {
+			ip, err := netip.ParseAddr(a)
+			if err != nil || ip.IsPrivate() || ip.IsLoopback() || knownDNS[a] {
+				continue
+			}
+			empty := sysapi.StringValue(v.Name, "")
+			s.add(Finding{Category: "DNS", Level: Check, Title: "Serveur DNS imposé : " + v.Text(), Detail: "Carte réseau " + sub,
+				Advice:  "Vérifiez qu'il s'agit du DNS de votre fournisseur ou de votre choix. La réparation revient au DNS automatique.",
+				Actions: []guard.Action{{Kind: guard.RegSet, Key: root.Sub(sub), Set: &empty, Expect: &v}}})
+			break
+		}
+	}
+}
+
+// Text renders the report for the user.
+func (r *Report) Text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Analyse NetClair du %s, règles v%d\n", r.Date.Format("02/01/2006 15:04"), r.RulesVersion)
+	for _, w := range r.Warnings {
+		fmt.Fprintf(&b, "Attention : %s\n", w)
+	}
+	if len(r.Findings) == 0 {
+		b.WriteString("\nAucun élément trouvé.\n")
+	}
+	for _, f := range r.Findings {
+		level := "À VÉRIFIER"
+		if f.Level == Detected {
+			level = "DÉTECTÉ"
+		}
+		fmt.Fprintf(&b, "\n[%s] %s : %s (%s)\n    %s\n", level, f.Category, f.Title, f.ID, f.Detail)
+		if f.Advice != "" {
+			fmt.Fprintf(&b, "    %s\n", f.Advice)
+		}
+	}
+	if len(r.Errors) > 0 {
+		b.WriteString("\nZones non analysées :\n")
+		for _, e := range r.Errors {
+			fmt.Fprintf(&b, "    %s\n", e)
+		}
+	}
+	return b.String()
+}

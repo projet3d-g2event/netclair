@@ -1,0 +1,69 @@
+# NetClair
+
+Nettoyeur Windows portable contre les adwares, PUP et détournements de navigateur.
+Il met à jour ses règles et son propre programme à chaque lancement.
+
+Projet indépendant, sans lien avec ZHPCleaner ni son auteur.
+
+> **État : jamais lancé sur un vrai Windows.** La logique est testée sur un système
+> simulé. Faites le premier essai dans une machine virtuelle, en analyse seule.
+
+## Utilisation
+
+Lancez `NetClair-windows-amd64.exe` (PC Intel ou AMD) ou `NetClair-windows-arm64.exe`.
+Windows 10 ou 11, droits d'administrateur et WebView2 (fourni avec Windows 11).
+
+1. **Analyser** : ne modifie rien.
+2. **Choisir** : « Détecté » est coché, « À vérifier » ne l'est pas, car souvent légitime.
+3. **Réparer** : navigateurs fermés.
+4. **Quarantaine** : annule tout ou partie d'une réparation.
+
+En ligne de commande, dans un terminal ouvert en administrateur : `NetClair help`.
+Aperçu sans risque sur une machine imaginaire : `NetClair demo`.
+
+Le programme n'est pas signé par un certificat Windows : SmartScreen ou un antivirus
+peuvent afficher un avertissement.
+
+## Publier une version
+
+La mise à jour automatique a besoin d'une adresse HTTPS qui sert `latest.json`, par
+exemple les versions d'un dépôt GitHub public.
+
+    make key        # une seule fois ; sauvegardez la clé hors de ce PC
+    make release VERSION=1.0.0 UPDATE_URL=https://github.com/COMPTE/DEPOT/releases/latest/download/latest.json
+
+Mettez ensuite en ligne tout le contenu de `dist/`. Les copies installées se mettent à
+jour au lancement suivant.
+
+- **Clé perdue** : les copies installées ne pourront plus se mettre à jour.
+- **Clé volée** : le voleur peut leur faire installer n'importe quoi. Ne la mettez
+  jamais dans le dépôt.
+
+## Ajouter des règles
+
+Modifiez `internal/rules/default.json`, augmentez `version`, puis publiez. Il n'est pas
+nécessaire de changer la version du programme.
+
+- `verified: true` seulement si une source lue confirme chaque trace : ces éléments
+  sont cochés d'office.
+- Les correspondances sont exactes, sans joker.
+- `internal/guard` refuse toute action sur Windows, les dossiers personnels et les
+  logiciels protégés, quoi que dise une règle.
+
+La liste de départ est courte : quelques familles documentées. Le reste vient des
+heuristiques. NetClair ne remplace pas un antivirus.
+
+## Limites connues
+
+- Les réglages de Chrome et Edge (page d'accueil, moteur) sont signalés mais pas
+  modifiés : le navigateur protège ces fichiers.
+- Seul le compte qui lance NetClair est analysé.
+- Opera et Vivaldi : raccourcis seulement.
+
+## Développement
+
+    make test
+    make build
+    go run ./cmd/netclair demo    # interface sur une machine imaginaire
+
+Le plan et l'architecture sont dans [PLAN.md](PLAN.md).
