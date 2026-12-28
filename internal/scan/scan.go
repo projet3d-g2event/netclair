@@ -243,7 +243,7 @@ func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
 		s.addFamily(fam, f)
 		return
 	}
-	for _, p := range reProgram.FindAllString(cmd, -1) {
+	for _, p := range programPaths(cmd) {
 		if threat := s.threat(p); threat != "" {
 			why = strings.TrimSpace("Microsoft Defender y voit " + threat + ". " + why)
 			break
@@ -255,14 +255,51 @@ func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
 	}
 }
 
-var reProgram = regexp.MustCompile(`(?i)(?:\b[a-z]:|%[a-z()0-9]+%)\\[^"<>|?*:]*?\.(?:exe|dll|com|scr|bat|cmd|vbs|js|ps1|hta)\b`)
+var (
+	rePathStart = regexp.MustCompile(`(?i)(?:\\\\\?\\)?(?:\b[a-z]:|%[^%"\\]+%)\\`)
+	reExtension = regexp.MustCompile(`(?i)\.(?:exe|dll|com|scr|pif|bat|cmd|vbs|vbe|js|jse|wsf|ps1|hta|msi)\b`)
+)
+
+// programPaths returns every path that a command line may start or load. An
+// unquoted path with spaces is ambiguous, and a folder can be named x.com, so
+// it gives all the candidates: those that do not exist are ignored later.
+func programPaths(cmd string) []string {
+	cmd = strings.ReplaceAll(cmd, "/", `\`)
+	var out []string
+	add := func(p string) {
+		if p = strings.TrimSpace(p); p != "" && !contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	for _, at := range rePathStart.FindAllStringIndex(cmd, -1) {
+		text, quoted := cmd[at[0]:], at[0] > 0 && cmd[at[0]-1] == '"'
+		prefix := at[1] - at[0]
+		if n := strings.IndexAny(text[prefix:], `"<>|?*:`); n >= 0 {
+			text = text[:prefix+n]
+		}
+		for _, x := range reExtension.FindAllStringIndex(text, -1) {
+			add(text[:x[1]])
+		}
+		// Windows starts a program whatever its extension, and adds .exe to a
+		// name without one.
+		first := text
+		if !quoted {
+			first, _, _ = strings.Cut(text, " ")
+		}
+		if add(first); winpath.Ext(first) == "" {
+			add(first + ".exe")
+		}
+	}
+	return out
+}
 
 // system reports whether path is directly in a folder where only Windows and
 // administrators can write. Subfolders do not count: some are open to all. A
-// path with a variable does not count either, since a user can redefine it.
+// path that is not in its simplest form does not count either.
 func (s *scanner) system(path string) bool {
 	dir := winpath.Dir(path)
-	return winpath.Equal(dir, winpath.Join(s.sys.Env.Windows, "System32")) || winpath.Equal(dir, winpath.Join(s.sys.Env.Windows, "SysWOW64"))
+	return path == winpath.Clean(path) &&
+		(winpath.Same(dir, winpath.Join(s.sys.Env.Windows, "System32")) || winpath.Same(dir, winpath.Join(s.sys.Env.Windows, "SysWOW64")))
 }
 
 // antivirusTime limits what the antivirus adds to a scan.

@@ -618,7 +618,14 @@ func defender(programFiles string) func(string) (string, error) {
 	exe := winpath.Join(programFiles, `Windows Defender\MpCmdRun.exe`)
 	return func(p string) (string, error) {
 		p = expand(p)
-		if i, err := os.Stat(p); err != nil || !filepath.IsAbs(p) || !i.Mode().IsRegular() {
+		if !filepath.IsAbs(p) {
+			return "", fmt.Errorf("%s : %w", p, sysapi.ErrNotExist)
+		}
+		i, err := os.Stat(p)
+		if err != nil {
+			return "", wrap(p, err) // a file that exists but cannot be read is an error
+		}
+		if !i.Mode().IsRegular() {
 			return "", fmt.Errorf("%s : %w", p, sysapi.ErrNotExist)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

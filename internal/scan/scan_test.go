@@ -134,6 +134,7 @@ func TestSystemFolder(t *testing.T) {
 		`C:\Windows\System32\..\Temp2\a.exe`:      1,
 		`C:\Windows\System32\..\..\Users\x\a.exe`: 1,
 		`D:\Windows\System32\a.exe`:               1,
+		"C:\\Window\u017f\\System32\\a.exe":       1,
 		`C:\Program Files\x\a.exe`:                1,
 	} {
 		m, sys := fake.New()
@@ -145,6 +146,27 @@ func TestSystemFolder(t *testing.T) {
 		}
 		if n := len(scan.Run(sys, rules.Default()).Findings); n != want {
 			t.Errorf("%s : %d résultat, attendu %d", path, n, want)
+		}
+	}
+}
+
+// However the command line is written, its program is checked.
+func TestProgramOfCommandLine(t *testing.T) {
+	const bad = `C:\Outils\node.js\x.com\mon prog.exe`
+	for _, cmd := range []string{
+		`"` + bad + `" /tray`, bad, bad + ` -x`, `C:/Outils/node.js/x.com/mon prog.exe /a`,
+		`cmd.exe /c start "" "` + bad + `"`, `C:\Windows\System32\rundll32.exe "` + bad + `",Entry`,
+		`"C:\Outils\node.js\x.com\mon prog"`,
+	} {
+		m, sys := fake.New()
+		m.AddFile(bad, "x")
+		m.Threats[strings.ToLower(bad)] = "PUA:Win32/Essai"
+		k := sysapi.Key{Path: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, View: 64}
+		if err := sys.Reg.SetValue(k, sysapi.StringValue("x", cmd)); err != nil {
+			t.Fatal(err)
+		}
+		if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != 1 || !strings.Contains(rep.Findings[0].Advice, "PUA:Win32/Essai") {
+			t.Errorf("%s : %+v", cmd, rep.Findings)
 		}
 	}
 }
