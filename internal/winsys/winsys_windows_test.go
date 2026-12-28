@@ -1,11 +1,15 @@
 package winsys
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"unicode/utf16"
+
+	"golang.org/x/sys/windows"
 
 	"netclair/internal/rules"
 	"netclair/internal/scan"
@@ -146,9 +150,7 @@ func TestFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := winpath.Join(dir, "app")
-	if out, err := exec.Command("cmd", "/c", "mklink", "/J", app, dotted).CombinedOutput(); err != nil {
-		t.Fatalf("mklink : %v %s", err, out)
-	}
+	junction(t, app, dir+`\app.`)
 	if real, err := f.RealPath(app); err != nil || winpath.Same(real, app) {
 		t.Errorf("jonction vers « app. » non vue : %q %v", real, err)
 	}
@@ -183,6 +185,41 @@ func TestFiles(t *testing.T) {
 	}
 	if real, err := f.RealPath("C:"); err != nil || real != "C:" {
 		t.Errorf("racine : %q %v", real, err)
+	}
+}
+
+// junction creates a junction to the exact target. mklink would drop the
+// trailing dot of a name.
+func junction(t *testing.T, link, target string) {
+	t.Helper()
+	if err := os.Mkdir(link, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	path := utf16.Encode([]rune(`\??\` + target))
+	size := uint16(2 * len(path))
+	le := binary.LittleEndian
+	b := le.AppendUint32(nil, windows.IO_REPARSE_TAG_MOUNT_POINT)
+	// Data length, reserved, then offset and length of the target and of the
+	// empty display name.
+	for _, v := range []uint16{8 + size + 4, 0, 0, size, size + 2, 0} {
+		b = le.AppendUint16(b, v)
+	}
+	for _, v := range append(path, 0, 0) {
+		b = le.AppendUint16(b, v)
+	}
+	var n uint32
+	if err := windows.DeviceIoControl(h, windows.FSCTL_SET_REPARSE_POINT, &b[0], uint32(len(b)), nil, 0, &n, nil); err != nil {
+		t.Fatal(err)
 	}
 }
 
