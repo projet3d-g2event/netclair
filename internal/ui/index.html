@@ -81,7 +81,7 @@ dialog h2 { margin-top: 0; font-size: 18px; } dialog .bar { justify-content: fle
 
 <script nonce="{{NONCE}}">
 "use strict";
-const token = location.hash.slice(1);
+const token = window.netclairToken || location.hash.slice(1);
 const $ = (s) => document.querySelector(s);
 let findings = [], busy = false, updating = false, tab = "scan";
 

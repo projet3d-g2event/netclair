@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -31,7 +32,9 @@ func fatal(msg string) {
 	os.Exit(1)
 }
 
-func showWindow(addr string) error {
-	fmt.Println("Interface :", addr)
+func runWindow() error { return errors.New("commande réservée à Windows") }
+
+func showWindow(_ context.Context, addr, token string) error {
+	fmt.Println("Interface :", addr+"/#"+token)
 	select {}
 }

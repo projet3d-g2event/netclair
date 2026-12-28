@@ -1,9 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"github.com/jchv/go-webview2"
@@ -11,6 +20,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"netclair/internal/sysapi"
+	"netclair/internal/winpath"
 	"netclair/internal/winsys"
 )
 
@@ -22,7 +32,11 @@ func realSystem() (*sysapi.System, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sys, winsys.SecureDir(sys.Env.DataDir())
+	if err := winsys.SecureDir(sys.Env.DataDir()); err != nil {
+		return nil, err
+	}
+	winsys.RemoveUnused(winpath.Join(sys.Env.DataDir(), "WebView2")) // from 1.1.4 and before
+	return sys, nil
 }
 
 func dataDir() (string, error) {
@@ -62,28 +76,88 @@ func fatal(msg string) {
 	windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONERROR)
 }
 
-func showWindow(addr string) error {
+// view is what the window needs. It goes through a pipe, since other programs
+// of the user can read a command line.
+type view struct{ Addr, Token, Dir string }
+
+// showWindow shows the interface until the user closes it, or until ctx ends.
+// The window is another process, without administrator rights: a browser must
+// not have them, and WebView2 does not always give them to its own processes.
+func showWindow(ctx context.Context, addr, token string) error {
 	if v, err := webviewloader.GetInstalledVersion(); err != nil || v == "" {
 		return errors.New("Microsoft Edge WebView2 est absent de ce PC. Installez-le depuis le site de Microsoft, ou utilisez NetClair en ligne de commande : netclair scan")
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	limited, err := winsys.LimitedToken()
+	if err != nil {
+		return err
+	}
+	defer limited.Close()
 	dir, remove, err := winsys.BrowserDir()
 	if err != nil {
 		return err
 	}
 	defer remove()
+
+	var failure bytes.Buffer
+	cmd := exec.Command(exe, windowCommand)
+	// The manifest asks for an administrator. This tells Windows not to.
+	cmd.Env = append(os.Environ(), "__COMPAT_LAYER=RunAsInvoker")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(limited), CreationFlags: windows.CREATE_NO_WINDOW}
+	cmd.Stdout = &failure
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("impossible d'ouvrir la fenêtre : %w", err)
+	}
 	hideConsole()
+	// The window closes when this pipe does, even if this process is killed.
+	defer context.AfterFunc(ctx, func() { in.Close() })()
+	if err := json.NewEncoder(in).Encode(view{addr, token, dir}); err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		return fmt.Errorf("impossible d'ouvrir la fenêtre : %w", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("la fenêtre s'est arrêtée : %s (%w)", strings.TrimSpace(failure.String()), err)
+	}
+	return nil
+}
+
+// runWindow is the process of the window.
+func runWindow() error {
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return errors.New("commande réservée à NetClair")
+	}
+	var v view
+	if err := json.NewDecoder(os.Stdin).Decode(&v); err != nil {
+		return err
+	}
+	go func() {
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0) // NetClair ended
+	}()
+	runtime.LockOSThread()
 	log.SetFlags(0)
 	log.SetOutput(boxWriter{})
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		AutoFocus:     true,
-		DataPath:      dir,
+		DataPath:      v.Dir,
 		WindowOptions: webview2.WindowOptions{Title: "NetClair", Width: 1080, Height: 780, Center: true},
 	})
 	if w == nil {
-		return errors.New("impossible d'ouvrir la fenêtre")
+		return errors.New("WebView2 ne démarre pas")
 	}
 	defer w.Destroy()
-	w.Navigate(addr)
+	// The token must not be in the address, which the browser writes in its
+	// history.
+	w.Init(fmt.Sprintf("if (location.origin === %q) window.netclairToken = %q;", v.Addr, v.Token))
+	w.Navigate(v.Addr)
 	w.Run()
 	return nil
 }

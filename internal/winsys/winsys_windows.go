@@ -83,62 +83,82 @@ func inDomain() bool {
 	return status == windows.NetSetupDomainName
 }
 
-// desktopUser returns the account of the desktop, or nil without a desktop.
-func desktopUser() (*windows.SID, error) {
+// otherUser reports whether the desktop belongs to another account, as when
+// UAC asked for an administrator's password.
+func otherUser() (bool, error) {
 	shell := windows.GetShellWindow()
 	if shell == 0 {
-		return nil, nil
+		return false, nil // no desktop
 	}
 	var pid uint32
 	if _, err := windows.GetWindowThreadProcessId(shell, &pid); err != nil {
-		return nil, err
+		return false, err
 	}
 	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	defer windows.CloseHandle(p)
 	var t windows.Token
 	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &t); err != nil {
-		return nil, err
+		return false, err
 	}
 	defer t.Close()
-	u, err := t.GetTokenUser()
+	desktop, err := t.GetTokenUser()
 	if err != nil {
-		return nil, err
-	}
-	return u.User.Sid.Copy()
-}
-
-// otherUser reports whether the desktop belongs to another account, as when
-// UAC asked for an administrator's password.
-func otherUser() (bool, error) {
-	desktop, err := desktopUser()
-	if err != nil || desktop == nil {
 		return false, err
 	}
 	me, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return false, err
 	}
-	return !desktop.Equals(me.User.Sid), nil
+	return !desktop.User.Sid.Equals(me.User.Sid), nil
+}
+
+// LimitedToken returns the rights of an ordinary user for the current account,
+// to start a program that must not be an administrator.
+func LimitedToken() (windows.Token, error) {
+	advapi := windows.NewLazySystemDLL("advapi32.dll")
+	const scopeUser, normalUser, open = 2, 0x20000, 1
+	var level uintptr
+	if r, _, err := advapi.NewProc("SaferCreateLevel").Call(scopeUser, normalUser, open, uintptr(unsafe.Pointer(&level)), 0); r == 0 {
+		return 0, fmt.Errorf("SaferCreateLevel : %w", err)
+	}
+	defer advapi.NewProc("SaferCloseLevel").Call(level)
+	var token windows.Token
+	if r, _, err := advapi.NewProc("SaferComputeTokenFromLevel").Call(level, 0, uintptr(unsafe.Pointer(&token)), 0, 0); r == 0 {
+		return 0, fmt.Errorf("SaferComputeTokenFromLevel : %w", err)
+	}
+	// The administrators group is now disabled, but the integrity level is still
+	// the one of an administrator.
+	sid, err := windows.CreateWellKnownSid(windows.WinMediumLabelSid)
+	if err == nil {
+		label := windows.Tokenmandatorylabel{Label: windows.SIDAndAttributes{Sid: sid, Attributes: windows.SE_GROUP_INTEGRITY}}
+		err = windows.SetTokenInformation(token, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&label)), label.Size())
+	}
+	if err != nil {
+		token.Close()
+		return 0, err
+	}
+	return token, nil
 }
 
 const browserPrefix = "NetClair-WebView2-"
 
 // BrowserDir creates a folder for the data of the WebView2 browser, and returns
-// a function that deletes it. WebView2 can start its browser without the rights
-// of an administrator, so the user needs access: a SecureDir does not work.
-// Nothing in this folder may be trusted. It is new each time, with a name that
-// nobody can prepare in advance, and apart from the folder of the program.
+// a function that deletes it. The browser runs with a LimitedToken, so the
+// account needs access without its administrator rights: a SecureDir does not
+// work. Nothing in this folder may be trusted, or be secret, and a program with
+// administrator rights must not use it. It is new each time, with a name that
+// nobody can prepare in advance.
 func BrowserDir() (dir string, remove func(), err error) {
 	base, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil {
 		return "", nil, err
 	}
 	old, _ := filepath.Glob(filepath.Join(base, browserPrefix+"*"))
-	for _, p := range append(old, filepath.Join(base, "NetClair", "WebView2")) { // the second one is from 1.1.4 and before
-		removeUnused(p)
+	for _, p := range old {
+		RemoveUnused(p)
 	}
 
 	me, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -146,9 +166,6 @@ func BrowserDir() (dir string, remove func(), err error) {
 		return "", nil, err
 	}
 	sddl := "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + me.User.Sid.String() + ")"
-	if desktop, err := desktopUser(); err == nil && desktop != nil && !desktop.Equals(me.User.Sid) {
-		sddl += "(A;OICI;FA;;;" + desktop.String() + ")"
-	}
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return "", nil, err
@@ -165,8 +182,8 @@ func BrowserDir() (dir string, remove func(), err error) {
 	}
 	return dir, func() {
 		// The browser ends a little after its window.
-		for range 20 {
-			if removeUnused(dir) {
+		for range 50 {
+			if RemoveUnused(dir) {
 				return
 			}
 			time.Sleep(100 * time.Millisecond)
@@ -174,9 +191,10 @@ func BrowserDir() (dir string, remove func(), err error) {
 	}, nil
 }
 
-// removeUnused deletes a folder unless a program uses it: Windows then refuses
-// to rename it.
-func removeUnused(dir string) bool {
+// RemoveUnused deletes a folder unless a program uses it: Windows then refuses
+// to rename it. Links in the folder are deleted, not followed. Only
+// administrators may be able to replace the folders above.
+func RemoveUnused(dir string) bool {
 	gone := filepath.Join(filepath.Dir(dir), browserPrefix+rand.Text())
 	if err := os.Rename(dir, gone); err != nil {
 		return errors.Is(err, fs.ErrNotExist)

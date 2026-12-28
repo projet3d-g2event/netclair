@@ -44,8 +44,14 @@ Option commune : -sans-maj pour ne pas chercher de mise à jour.
 `
 
 func main() {
-	runtime.LockOSThread() // the window needs the main thread
 	args := os.Args[1:]
+	if len(args) == 1 && args[0] == windowCommand {
+		if err := runWindow(); err != nil {
+			fmt.Println(err) // for showWindow
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) == 0 || args[0] == "-sans-maj" {
 		if err := window(len(args) > 0, false); err != nil {
 			fatal(err.Error())
@@ -111,6 +117,9 @@ func install(v string, content []byte) error {
 	return err
 }
 
+// windowCommand is for showWindow only.
+const windowCommand = "fenetre-interne"
+
 func window(noUpdate, demo bool) error {
 	a, err := newApp(demo)
 	if err != nil {
@@ -134,7 +143,7 @@ func window(noUpdate, demo bool) error {
 	if exe, err := program(); err == nil && !demo {
 		go update.Cleanup(exe)
 	}
-	addr, err := a.Serve()
+	addr, token, err := a.Serve()
 	if err != nil {
 		return err
 	}
@@ -145,7 +154,7 @@ func window(noUpdate, demo bool) error {
 			}
 		}()
 	}
-	return showWindow(addr)
+	return showWindow(context.Background(), addr, token)
 }
 
 func command(name string, args []string) error {

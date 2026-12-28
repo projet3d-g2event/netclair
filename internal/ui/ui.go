@@ -213,17 +213,18 @@ func (a *App) reportText() string {
 	return text
 }
 
-// Serve starts the interface and returns its address. The address holds a
-// secret: other programs and web pages cannot use the interface without it.
-func (a *App) Serve() (addr string, err error) {
+// Serve starts the interface and returns its address and a secret: other
+// programs and web pages cannot use the interface without it. The page takes it
+// from window.netclairToken, or from the fragment of its address.
+func (a *App) Serve() (addr, token string, err error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	token := rand.Text()
+	token = rand.Text()
 	srv := &http.Server{Handler: a.handler(l.Addr().String(), token), ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(l)
-	return "http://" + l.Addr().String() + "/#" + token, nil
+	return "http://" + l.Addr().String(), token, nil
 }
 
 func (a *App) handler(host, token string) http.Handler {
