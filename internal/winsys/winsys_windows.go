@@ -236,7 +236,7 @@ func openDir(p string) (*folder, error) {
 	}
 	d := &folder{r, f}
 	real, err := finalPath(d.handle())
-	if err == nil && !winpath.Equal(real, p) {
+	if err == nil && !winpath.Same(real, p) {
 		err = fmt.Errorf("passe par un lien vers %s", real)
 	}
 	if err != nil {
@@ -429,7 +429,7 @@ func finalPath(h windows.Handle) (string, error) {
 			return "", err
 		}
 		if int(n) < len(buf) {
-			return winpath.Clean(windows.UTF16ToString(buf[:n])), nil
+			return winpath.FromKernel(windows.UTF16ToString(buf[:n])), nil
 		}
 		buf = make([]uint16, n+1)
 	}

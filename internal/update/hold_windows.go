@@ -34,7 +34,7 @@ func finalPath(h windows.Handle) (string, error) {
 			return "", err
 		}
 		if int(n) < len(buf) {
-			return winpath.Clean(windows.UTF16ToString(buf[:n])), nil
+			return winpath.FromKernel(windows.UTF16ToString(buf[:n])), nil
 		}
 		buf = make([]uint16, n+1)
 	}
@@ -58,7 +58,7 @@ func hold(path string, want []byte) (*held, error) {
 	if err != nil {
 		return nil, err
 	}
-	if real, err := finalPath(h); err != nil || !winpath.Equal(real, path) {
+	if real, err := finalPath(h); err != nil || !winpath.Same(real, path) {
 		windows.CloseHandle(h)
 		return nil, errors.Join(errors.New("le dossier du programme passe par un lien"), err)
 	}

@@ -140,6 +140,24 @@ func TestFiles(t *testing.T) {
 		t.Errorf("contenu : %q", b)
 	}
 
+	// "app." is another folder than "app": a junction to it must be seen.
+	dotted := `\\?\` + dir + `\app.`
+	if err := os.Mkdir(dotted, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app := winpath.Join(dir, "app")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", app, dotted).CombinedOutput(); err != nil {
+		t.Fatalf("mklink : %v %s", err, out)
+	}
+	if real, err := f.RealPath(app); err != nil || winpath.Same(real, app) {
+		t.Errorf("jonction vers « app. » non vue : %q %v", real, err)
+	}
+	if err := f.MkdirAll(winpath.Join(app, "x")); err == nil {
+		t.Error("dossier créé à travers une jonction vers « app. »")
+	}
+	os.Remove(app)
+	os.Remove(dotted)
+
 	// Ordinary moves: a folder, a file over another, the junction itself.
 	deep := winpath.Join(dir, `n1\n2`)
 	if err := errors.Join(f.MkdirAll(deep), f.MkdirAll(deep)); err != nil {

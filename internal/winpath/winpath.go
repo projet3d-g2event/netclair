@@ -33,6 +33,19 @@ func Clean(p string) string {
 	return prefix + strings.Join(out, `\`)
 }
 
+// FromKernel converts a path given by GetFinalPathNameByHandle. Unlike Clean it
+// keeps the trailing dots and spaces of a name: "app." made with a \\?\ path is
+// another folder than "app", and a link check must tell them apart.
+func FromKernel(p string) string {
+	if rest, ok := strings.CutPrefix(p, `\\?\UNC\`); ok {
+		p = `\\` + rest
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(p, `\\?\`), `\`)
+}
+
+// Same compares a path given by FromKernel with p, without cleaning the former.
+func Same(real, p string) bool { return strings.EqualFold(real, Clean(p)) }
+
 // Join joins components and cleans the result.
 func Join(parts ...string) string { return Clean(strings.Join(parts, `\`)) }
 

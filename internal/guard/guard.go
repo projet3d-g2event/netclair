@@ -120,7 +120,7 @@ func NoLinks(sys *sysapi.System, a Action) error {
 	if err != nil {
 		return err
 	}
-	if !winpath.Equal(real, p) {
+	if !winpath.Same(real, p) {
 		return protected(a.Path + " passe par un lien vers " + real)
 	}
 	return nil
@@ -137,7 +137,7 @@ func NoLinksAbove(sys *sysapi.System, path string) error {
 		if err != nil {
 			return err
 		}
-		if !winpath.Equal(real, p) {
+		if !winpath.Same(real, p) {
 			return protected(path + " passe par un lien vers " + real)
 		}
 		return nil
