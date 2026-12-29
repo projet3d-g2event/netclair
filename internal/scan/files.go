@@ -1,14 +1,12 @@
 package scan
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"netclair/internal/guard"
-	"netclair/internal/sysapi"
 	"netclair/internal/winpath"
 )
 
@@ -72,7 +70,7 @@ func (s *scanner) findPrograms(dir string, depth int, skip string) []found {
 		if err != nil {
 			if level == 0 {
 				s.fail(err)
-			} else if !errors.Is(err, sysapi.ErrNotExist) { // deleted in the meantime
+			} else {
 				unreadable++
 			}
 			return
@@ -105,7 +103,7 @@ func (s *scanner) askAbout(category string, files []found) {
 	slices.SortStableFunc(files, func(a, b found) int { return b.time.Compare(a.time) })
 	for i, f := range files {
 		s.part(i, len(files))
-		threat, err := s.threat(f.path)
+		threat, err := s.ask(f.path, true)
 		s.fail(err)
 		if threat == "" {
 			continue

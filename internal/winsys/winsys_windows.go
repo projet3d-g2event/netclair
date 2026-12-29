@@ -709,10 +709,12 @@ var threatName = regexp.MustCompile(`(?m)\s:\s+([A-Za-z]{2,}:[^\\\s]+)\s*$`)
 
 // defender asks Microsoft Defender about one file. Defender only answers: it
 // neither removes the file nor records the detection.
-func defender(programFiles string) func(string) (string, error) {
+func defender(programFiles string) func(string, bool) (string, error) {
 	exe := winpath.Join(programFiles, `Windows Defender\MpCmdRun.exe`)
-	return func(p string) (string, error) {
-		p = expand(p)
+	return func(p string, literal bool) (string, error) {
+		if !literal {
+			p = expand(p)
+		}
 		if !filepath.IsAbs(p) {
 			return "", fmt.Errorf("%s : %w", p, sysapi.ErrNotExist)
 		}
@@ -737,6 +739,9 @@ func defender(programFiles string) func(string) (string, error) {
 			return string(m[1]), nil
 		}
 		if err != nil {
+			if ctx.Err() != nil {
+				err = errors.New("pas de réponse après 30 secondes")
+			}
 			return "", fmt.Errorf("MpCmdRun : %w", err)
 		}
 		return "", nil

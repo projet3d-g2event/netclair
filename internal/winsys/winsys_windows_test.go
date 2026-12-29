@@ -247,7 +247,8 @@ func TestSecureDir(t *testing.T) {
 }
 
 func TestDefender(t *testing.T) {
-	scan := defender(os.Getenv("ProgramFiles"))
+	ask := defender(os.Getenv("ProgramFiles"))
+	scan := func(p string) (string, error) { return ask(p, false) }
 	dir := filepath.Join(t.TempDir(), "été")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -313,20 +314,31 @@ func TestScanAsksDefender(t *testing.T) {
 		t.Fatal(err)
 	}
 	sys.Env.Downloads = dir
+	// Only what this test writes, not the whole machine.
+	sys.Env.LocalAppData, sys.Env.AppData, sys.Env.LocalLow = "", "", ""
+	if sys.Env.ProgramData, err = sys.FS.RealPath(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	sys.Env.Temp = sys.Env.ProgramData
 	p := filepath.Join(sys.Env.Downloads, "essai.exe")
 	eicar := strings.NewReplacer("1", "EICAR", "2", "ANTIVIRUS").Replace(`X5O!P%@AP[4\PZX54(P^)7CC)7}$1-STANDARD-2-TEST-FILE!$H+H*`)
 	if err := os.WriteFile(p, []byte(eicar), 0o644); err != nil {
 		t.Skipf("fichier de test bloqué : %v", err)
 	}
-	if _, err := sys.Antivirus(p); err != nil {
+	if _, err := sys.Antivirus(p, true); err != nil {
 		t.Skipf("Defender indisponible : %v", err)
 	}
+	odd := filepath.Join(sys.Env.ProgramData, "Microsoft Update", "é", "%TEMP%.exe")
+	os.MkdirAll(filepath.Dir(odd), 0o755)
+	if err := os.WriteFile(odd, []byte(eicar), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	rep := scan.Run(sys, rules.Default())
+	if !strings.Contains(rep.Text(), odd) {
+		t.Errorf("%s non signalé : %s", odd, rep.Text())
+	}
 	for _, f := range rep.Findings {
 		if f.Title == "Fichier signalé : essai.exe" && strings.Contains(f.Advice, "EICAR") {
-			if sys.Env.ProgramData, err = sys.FS.RealPath(t.TempDir()); err != nil {
-				t.Fatal(err)
-			}
 			e := &repair.Engine{Sys: sys}
 			s, err := e.Repair([]scan.Finding{f})
 			if err != nil {

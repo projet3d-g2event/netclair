@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -383,23 +384,41 @@ type answer struct {
 	err    error
 }
 
+// listed reports whether the folder of path still holds it.
+func (s *scanner) listed(path string) bool {
+	entries, err := s.sys.FS.ReadDir(winpath.Dir(path))
+	return err == nil && slices.ContainsFunc(entries, func(e sysapi.Entry) bool { return e.Name == winpath.Base(path) })
+}
+
 // threat asks the antivirus about a file. It reports an antivirus that does not
 // work, and returns an error for a file that could not be checked.
-func (s *scanner) threat(path string) (string, error) {
+func (s *scanner) threat(path string) (string, error) { return s.ask(path, false) }
+
+// ask is threat, for a path that is literal or not. See sysapi.System.
+func (s *scanner) ask(path string, literal bool) (string, error) {
 	key := winpath.LowerASCII(path)
+	if literal && strings.Contains(path, "%") {
+		key = "=" + key // the same text can name another file
+	}
 	if a, ok := s.threats[key]; ok || s.system(path) || !s.antivirusReady() {
 		return a.threat, a.err
 	}
 	s.tell("Microsoft Defender vérifie " + winpath.Base(path))
-	t, err := s.sys.Antivirus(path)
+	t, err := s.sys.Antivirus(path, literal)
 	s.threats[key] = answer{threat: t}
-	if err == nil || errors.Is(err, sysapi.ErrNotExist) {
+	if err == nil {
 		return t, nil
+	}
+	if errors.Is(err, sysapi.ErrNotExist) {
+		if !literal || !s.listed(path) {
+			return "", nil
+		}
+		err = errors.New("nom inhabituel, fichier introuvable") // it is there: do not call it clean
 	}
 	// One file must not be able to stop the checks of the others: see whether
 	// the antivirus still answers about a program of Windows.
 	if !s.avProbed {
-		if _, e := s.sys.Antivirus(winpath.Join(s.sys.Env.Windows, "explorer.exe")); e != nil && !errors.Is(e, sysapi.ErrNotExist) {
+		if _, e := s.sys.Antivirus(winpath.Join(s.sys.Env.Windows, "explorer.exe"), true); e != nil && !errors.Is(e, sysapi.ErrNotExist) {
 			s.closeAntivirus("impossible, par exemple parce qu'un autre antivirus le remplace. " + e.Error())
 			return "", nil
 		}

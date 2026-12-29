@@ -249,7 +249,7 @@ func TestHugeCommandLine(t *testing.T) {
 func TestAntivirusFailsOften(t *testing.T) {
 	_, sys := fake.New()
 	probes := 0
-	sys.Antivirus = func(p string) (string, error) {
+	sys.Antivirus = func(p string, _ bool) (string, error) {
 		if strings.HasSuffix(p, "explorer.exe") {
 			probes++
 			return "", nil
@@ -616,5 +616,26 @@ func TestDataFolders(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("trouvé %q, attendu %q", got, want)
+	}
+}
+
+// A file whose name holds a variable is asked about as it is, and one that the
+// antivirus does not find although it is there is not called clean.
+func TestLiteralNames(t *testing.T) {
+	m, sys := fake.New()
+	p := sys.Env.Temp + `\%TEMP%.exe`
+	m.AddFile(p, "x")
+	sys.Antivirus = func(path string, literal bool) (string, error) {
+		if path == p && literal {
+			return badThreat, nil
+		}
+		return "", sysapi.ErrNotExist
+	}
+	if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != 1 {
+		t.Errorf("nom avec une variable : %+v", rep)
+	}
+	sys.Antivirus = func(string, bool) (string, error) { return "", sysapi.ErrNotExist }
+	if rep := scan.Run(sys, rules.Default()); len(rep.Errors) != 1 || !strings.Contains(rep.Errors[0], "%TEMP%.exe") {
+		t.Errorf("fichier introuvable : %+v", rep)
 	}
 }

@@ -85,9 +85,9 @@ func newApp(demo bool) (*ui.App, error) {
 	if demo {
 		_, a.Sys = fake.Demo()
 		ask := a.Sys.Antivirus
-		a.Sys.Antivirus = func(path string) (string, error) { // as slow as a real one, to show the progress
+		a.Sys.Antivirus = func(path string, literal bool) (string, error) { // as slow as a real one, to show the progress
 			time.Sleep(300 * time.Millisecond)
-			return ask(path)
+			return ask(path, literal)
 		}
 		a.Updater = &update.Client{}
 		a.Load()

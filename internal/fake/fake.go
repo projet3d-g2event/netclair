@@ -77,7 +77,7 @@ func New() (*Machine, *sysapi.System) {
 			}
 			return out
 		},
-		Antivirus: func(p string) (string, error) {
+		Antivirus: func(p string, _ bool) (string, error) {
 			if m.NoAntivirus || (m.AntivirusFails != "" && low(p) == low(m.AntivirusFails)) {
 				return "", fmt.Errorf("antivirus absent (test)")
 			}
