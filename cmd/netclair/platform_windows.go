@@ -94,6 +94,41 @@ func confirmWindow(text string) bool {
 // of the user can read a command line.
 type view struct{ Addr, Token, Dir string }
 
+// limitedCommand prepares a command of this program that runs without
+// administrator rights. Call release after its end.
+func limitedCommand(name string) (cmd *exec.Cmd, release func(), err error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, nil, err
+	}
+	limited, err := winsys.LimitedToken()
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd = exec.Command(exe, name)
+	// The manifest asks for an administrator. This tells Windows not to.
+	// The user can set WEBVIEW2_ variables that open the browser to others.
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool {
+		return strings.HasPrefix(strings.ToUpper(v), "WEBVIEW2_")
+	}), "__COMPAT_LAYER=RunAsInvoker")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(limited), CreationFlags: windows.CREATE_NO_WINDOW}
+	return cmd, func() { limited.Close() }, nil
+}
+
+// requireLimited refuses to go on with administrator rights.
+func requireLimited() error {
+	// A limited token still counts as elevated, but its administrators group is
+	// disabled.
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return err
+	}
+	if admin, err := windows.Token(0).IsMember(admins); err != nil || admin {
+		return errors.Join(errors.New("cette partie de NetClair ne doit pas avoir les droits d'administrateur"), err)
+	}
+	return nil
+}
+
 // showWindow shows the interface until the user closes it, or until ctx ends.
 // The window is another process, without administrator rights: a browser must
 // not have them, and WebView2 does not always give them to its own processes.
@@ -101,15 +136,11 @@ func showWindow(ctx context.Context, addr, token string) error {
 	if v, err := webviewloader.GetInstalledVersion(); err != nil || v == "" {
 		return errors.New("Microsoft Edge WebView2 est absent de ce PC. Installez-le depuis le site de Microsoft, ou utilisez NetClair en ligne de commande : netclair scan")
 	}
-	exe, err := os.Executable()
+	cmd, release, err := limitedCommand(windowCommand)
 	if err != nil {
 		return err
 	}
-	limited, err := winsys.LimitedToken()
-	if err != nil {
-		return err
-	}
-	defer limited.Close()
+	defer release()
 	dir, remove, err := winsys.BrowserDir()
 	if err != nil {
 		return err
@@ -117,13 +148,6 @@ func showWindow(ctx context.Context, addr, token string) error {
 	defer remove()
 
 	var failure bytes.Buffer
-	cmd := exec.Command(exe, windowCommand)
-	// The manifest asks for an administrator. This tells Windows not to.
-	// The user can set WEBVIEW2_ variables that open the browser to others.
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(v string) bool {
-		return strings.HasPrefix(strings.ToUpper(v), "WEBVIEW2_")
-	}), "__COMPAT_LAYER=RunAsInvoker")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(limited), CreationFlags: windows.CREATE_NO_WINDOW}
 	cmd.Stdout = &failure
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -148,14 +172,8 @@ func showWindow(ctx context.Context, addr, token string) error {
 
 // runWindow is the process of the window.
 func runWindow() error {
-	// A limited token still counts as elevated, but its administrators group is
-	// disabled.
-	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
-	if err != nil {
+	if err := requireLimited(); err != nil {
 		return err
-	}
-	if admin, err := windows.Token(0).IsMember(admins); err != nil || admin {
-		return errors.Join(errors.New("la fenêtre ne doit pas avoir les droits d'administrateur"), err)
 	}
 	var v view
 	if err := json.NewDecoder(os.Stdin).Decode(&v); err != nil {
@@ -171,7 +189,7 @@ func runWindow() error {
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		AutoFocus:     true,
 		DataPath:      v.Dir,
-		WindowOptions: webview2.WindowOptions{Title: "NetClair", Width: 1080, Height: 780, Center: true},
+		WindowOptions: webview2.WindowOptions{Title: "NetClair", Width: 1080, Height: 780, Center: true, IconId: 1},
 	})
 	if w == nil {
 		return errors.New("WebView2 ne démarre pas")

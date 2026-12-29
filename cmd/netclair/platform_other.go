@@ -34,6 +34,10 @@ func fatal(msg string) {
 
 var confirmWindow func(string) bool // the page asks
 
+func addShortcut(string, string) error { return nil }
+
+func runShortcut() error { return errors.New("commande réservée à Windows") }
+
 func runWindow() error { return errors.New("commande réservée à Windows") }
 
 func showWindow(_ context.Context, addr, token string) error {

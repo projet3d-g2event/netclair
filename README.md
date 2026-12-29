@@ -28,6 +28,9 @@ Aperçu sans risque sur une machine imaginaire : `NetClair demo`.
 Le programme n'est pas signé par un certificat Windows : SmartScreen ou un antivirus
 peuvent afficher un avertissement.
 
+Au premier lancement, NetClair ajoute son raccourci sur le bureau. Si vous le supprimez, il
+ne revient pas, sauf si vous déplacez le programme.
+
 ## Sources de détection
 
 - **Règles NetClair** : quelques familles documentées. Seules les règles vérifiées sont

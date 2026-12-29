@@ -45,11 +45,7 @@ Option commune : -sans-maj pour ne pas chercher de mise à jour.
 
 func main() {
 	args := os.Args[1:]
-	if len(args) == 1 && args[0] == windowCommand {
-		if err := runWindow(); err != nil {
-			fmt.Println(err) // for showWindow
-			os.Exit(1)
-		}
+	if len(args) == 1 && internal(args[0]) {
 		return
 	}
 	if len(args) == 0 || args[0] == "-sans-maj" {
@@ -117,8 +113,25 @@ func install(v string, content []byte) error {
 	return err
 }
 
-// windowCommand is for showWindow only.
-const windowCommand = "fenetre-interne"
+// These commands are for this program only, which runs them without
+// administrator rights.
+const (
+	windowCommand   = "fenetre-interne"
+	shortcutCommand = "raccourci-interne"
+)
+
+// internal runs one of them, and reports whether name was one.
+func internal(name string) bool {
+	run := map[string]func() error{windowCommand: runWindow, shortcutCommand: runShortcut}[name]
+	if run == nil {
+		return false
+	}
+	if err := run(); err != nil {
+		fmt.Println(err) // for the process that waits
+		os.Exit(1)
+	}
+	return true
+}
 
 func window(noUpdate, demo bool) error {
 	a, err := newApp(demo)
@@ -143,6 +156,7 @@ func window(noUpdate, demo bool) error {
 	}
 	if exe, err := program(); err == nil && !demo {
 		go update.Cleanup(exe)
+		go addShortcut(exe, a.Sys.Env.DataDir()) // not vital: tried again next time
 	}
 	addr, token, err := a.Serve()
 	if err != nil {

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,11 +14,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == windowCommand {
-		if err := runWindow(); err != nil {
-			fmt.Println(err)
-			os.Exit(1)
-		}
+	if len(os.Args) == 2 && internal(os.Args[1]) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
