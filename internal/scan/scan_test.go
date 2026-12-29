@@ -368,6 +368,9 @@ func TestLogon(t *testing.T) {
 		{"HKLM", "Userinit", `%windir%\system32\userinit.exe,`, 0},
 		{"HKLM", "Userinit", `C:\Windows\userinit.exe,`, 1},
 		{"HKLM", "Userinit", `C:\Windows\system32\userinit.exe C:\x\a.exe`, 1},
+		{"HKLM", "Shell", "C:\\Window\u017f\\explorer.exe", 1},
+		{"HKLM", "Userinit", "C:\\Windows\\\u017fystem32\\userinit.exe,", 1},
+		{"HKLM", "Userinit", "u\u017ferinit.exe", 1},
 		{"HKCU", "Shell", `explorer.exe`, 0},
 		{"HKCU", "Shell", `C:\x\a.exe`, 1},
 	} {
@@ -405,6 +408,54 @@ func TestBuiltInRules(t *testing.T) {
 			if len(rep.Findings) != 1 || len(rep.Findings[0].Actions) != 1 || rep.Findings[0].Family != fam.Name {
 				t.Errorf("%s : %+v", p, rep.Findings)
 			}
+		}
+	}
+}
+
+// The library of a module can be written, or hidden, in several ways.
+func TestModules(t *testing.T) {
+	const id = `{0a0a0a0a-1111-2222-3333-444444444444}`
+	const good, bad = `C:\Program Files\Bon\bon.dll`, `C:\Program Files\Mauvais\mauvais.dll`
+	for _, c := range []struct {
+		name, machine, user, codeBase string
+		want                          int
+	}{
+		{"ordinaire", good, "", "", 0},
+		{"machine", bad, "", "", 1},
+		{"utilisateur", good, bad, "", 1},
+		{"remplacé", good, `C:\Autre\a.dll`, "", 1},
+		{"identique", good, strings.ToUpper(good), "", 0},
+		{"variable", `%LOCALAPPDATA%\x\a.dll`, "", "", 1},
+		{"profil", `"%USERPROFILE%\AppData\Roaming\x\a.dll"`, "", "", 1},
+		{"barres", `C:/Users/Demo/AppData/Local/x/a.dll`, "", "", 1},
+		{"détour", `C:\Program Files\..\Users\Demo\AppData\Local\a.dll`, "", "", 1},
+		{"inconnue", `%AILLEURS%\a.dll`, "", "", 1},
+		{"système", `%SystemRoot%\System32\a.dll`, "", "", 0},
+		{"lien", `C:\Lien\a.dll`, "", "", 1},
+		{".NET", `mscoree.dll`, "", "file:///C:/Users/Demo/AppData/Local/x/a.dll", 1},
+		{".NET ordinaire", `mscoree.dll`, "", "file:///C:/Program Files/Bon/bon.dll", 0},
+	} {
+		m, sys := fake.New()
+		m.AddFile(good, "x")
+		m.AddFile(bad, "x")
+		m.Threats[strings.ToLower(bad)] = badThreat
+		m.AddFile(`C:\Lien\a.dll`, "x")
+		m.Links[strings.ToLower(`C:\Lien`)] = sys.Env.LocalAppData + `\x`
+		set := func(path, name, text string) {
+			if text == "" {
+				return
+			}
+			if err := sys.Reg.SetValue(sysapi.Key{Path: path, View: 32}, sysapi.StringValue(name, text)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const class = `\SOFTWARE\Classes\CLSID\` + id + `\InprocServer32`
+		set(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects\`+id, "", "x")
+		set("HKLM"+class, "", c.machine)
+		set("HKLM"+class, "CodeBase", c.codeBase)
+		set("HKCU"+class, "", c.user)
+		if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != c.want || len(rep.Errors) > 0 {
+			t.Errorf("%s : %+v %v", c.name, rep.Findings, rep.Errors)
 		}
 	}
 }

@@ -150,7 +150,7 @@ func hasDomain(host string, domains []string) bool {
 
 // familyOf finds the rule whose domain or folder appears in a text.
 func (s *scanner) familyOf(text string) *rules.Family {
-	lower := strings.ToLower(text)
+	lower := strings.ToLower(s.expand(text))
 	hosts := urlHost.FindAllStringSubmatch(text, -1)
 	for i := range s.rules.Families {
 		f := &s.rules.Families[i]
@@ -484,7 +484,7 @@ func (s *scanner) startup() {
 }
 
 func (s *scanner) inTemp(cmd string) bool {
-	lower := strings.ToLower(cmd)
+	lower := strings.ToLower(s.expand(cmd))
 	for _, t := range []string{s.sys.Env.Temp, winpath.Join(s.sys.Env.LocalAppData, "Temp"), winpath.Join(s.sys.Env.Windows, "Temp")} {
 		if t != "" && strings.Contains(lower, strings.ToLower(t)+`\`) {
 			return true

@@ -2,6 +2,7 @@ package scan
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"netclair/internal/guard"
@@ -82,12 +83,9 @@ func (s *scanner) normalLogon(text, normal string) bool {
 		if p == "" {
 			continue
 		}
-		for _, name := range []string{"%systemroot%", "%windir%"} {
-			if len(p) > len(name) && strings.EqualFold(p[:len(name)], name) {
-				p = s.sys.Env.Windows + p[len(name):]
-			}
-		}
-		if !contains(allowed, p) {
+		// Only ASCII letters may differ in case, as in winpath.Same.
+		p = winpath.LowerASCII(s.expand(p))
+		if !slices.ContainsFunc(allowed, func(a string) bool { return winpath.LowerASCII(a) == p }) {
 			return false
 		}
 		n++
@@ -194,26 +192,91 @@ func (s *scanner) internetExplorer() {
 	}
 }
 
-// module judges the library of a class registered in Internet Explorer.
+// module judges the libraries of a class registered in Internet Explorer.
 func (s *scanner) module(title, id string, k sysapi.Key, a guard.Action) {
-	var dll string
-	for _, root := range []string{"HKLM", "HKCU"} {
-		class := sysapi.Key{Path: root + `\SOFTWARE\Classes\CLSID\` + id + `\InprocServer32`, View: k.View}
-		if v, ok := s.value(class, ""); ok {
-			dll = v.Text()
-			break
+	// The class of the user hides the one of the machine: look at both.
+	classes := []sysapi.Key{{Path: "HKCU", View: k.View}, {Path: "HKLM", View: k.View}}
+	if strings.HasPrefix(k.Path, `HKCU\`) { // read by programs of both kinds
+		classes = append(classes, sysapi.Key{Path: "HKCU", View: 32}, sysapi.Key{Path: "HKLM", View: 32})
+	}
+	var files []string
+	var user, machine string
+	for _, c := range classes {
+		root := c.Path
+		c.Path += `\SOFTWARE\Classes\CLSID\` + id + `\InprocServer32`
+		for _, name := range []string{"", "CodeBase"} { // CodeBase: the library of a .NET class
+			v, ok := s.value(c, name)
+			if !ok {
+				continue
+			}
+			file := strings.Trim(strings.TrimSpace(s.expand(v.Text())), `"`)
+			if len(file) > 8 && strings.EqualFold(file[:8], "file:///") {
+				file = file[8:]
+			}
+			file = winpath.Clean(file)
+			if !contains(files, file) {
+				files = append(files, file)
+			}
+			if name == "" && c.View == k.View {
+				if root == "HKCU" {
+					user = file
+				} else {
+					machine = file
+				}
+			}
 		}
 	}
-	if dll == "" {
+	if len(files) == 0 {
 		return // a leftover that does nothing
 	}
 	why := ""
-	lower := strings.ToLower(dll)
-	for _, dir := range []string{s.sys.Env.LocalAppData, s.sys.Env.AppData, s.sys.Env.LocalLow, s.sys.Env.Temp} {
-		if dir != "" && strings.HasPrefix(lower, strings.ToLower(dir)+`\`) {
-			why = "Ce module est chargé depuis un dossier utilisateur."
+	if user != "" && machine != "" && winpath.LowerASCII(user) != winpath.LowerASCII(machine) {
+		why = "Un réglage de l'utilisateur remplace le fichier installé pour tout le PC."
+	}
+	for _, file := range files {
+		if strings.Contains(file, "%") {
+			why = strings.TrimSpace(why + " Le chemin contient une variable inconnue.")
+		} else if s.inUserFolder(file) {
+			why = strings.TrimSpace(why + " Ce module est chargé depuis un dossier utilisateur.")
 		}
 	}
-	s.judge(Finding{Category: "Registre", Title: title + " " + id, Detail: k.String() + " = " + dll, Actions: []guard.Action{a}},
-		s.familyOf(dll), dll, why)
+	all := strings.Join(files, `" "`) // a quote ends a path
+	s.judge(Finding{Category: "Registre", Title: title + " " + id, Detail: k.String() + " = " + strings.Join(files, " ; "), Actions: []guard.Action{a}},
+		s.familyOf(all), all, why)
+}
+
+// inUserFolder follows links and short names, when the file exists.
+func (s *scanner) inUserFolder(file string) bool {
+	paths := []string{file}
+	if real, err := s.sys.FS.RealPath(file); err == nil {
+		paths = append(paths, real)
+	}
+	for _, dir := range []string{s.sys.Env.LocalAppData, s.sys.Env.AppData, s.sys.Env.LocalLow, s.sys.Env.Temp} {
+		for _, p := range paths {
+			if winpath.Within(dir, p) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var variable = regexp.MustCompile(`%[^%\\/"]+%`)
+
+// expand replaces the usual variables with the folders of the scanned user.
+// The others stay.
+func (s *scanner) expand(text string) string {
+	e := &s.sys.Env
+	return variable.ReplaceAllStringFunc(text, func(v string) string {
+		dir := map[string]string{
+			"systemroot": e.Windows, "windir": e.Windows, "systemdrive": e.SystemDrive,
+			"userprofile": e.Profile, "public": e.Public, "appdata": e.AppData, "localappdata": e.LocalAppData,
+			"temp": e.Temp, "tmp": e.Temp, "programdata": e.ProgramData, "allusersprofile": e.ProgramData,
+			"programfiles": e.ProgramFiles, "programw6432": e.ProgramFiles, "programfiles(x86)": e.ProgramFilesX86,
+		}[strings.ToLower(v[1:len(v)-1])]
+		if dir == "" {
+			return v
+		}
+		return dir
+	})
 }
