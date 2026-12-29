@@ -639,3 +639,48 @@ func TestLiteralNames(t *testing.T) {
 		t.Errorf("fichier introuvable : %+v", rep)
 	}
 }
+
+// An answer for one reading of a path does not hold for the other.
+func TestBothReadings(t *testing.T) {
+	m, sys := fake.New()
+	p := sys.Env.LocalAppData + `\100%TEMP%\a.exe`
+	m.AddFile(p, "x")
+	sys.Antivirus = func(path string, literal bool) (string, error) {
+		if literal && strings.EqualFold(path, p) {
+			return badThreat, nil
+		}
+		return "", sysapi.ErrNotExist
+	}
+	run := sysapi.Key{Path: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, View: 64}
+	if err := sys.Reg.SetValue(run, sysapi.StringValue("a", `"`+p+`"`)); err != nil {
+		t.Fatal(err)
+	}
+	categories := map[string]bool{}
+	for _, f := range scan.Run(sys, rules.Default()).Findings {
+		categories[f.Category] = strings.Contains(f.Advice, badThreat)
+	}
+	if len(categories) != 2 || !categories["Démarrage"] || !categories["Fichiers"] {
+		t.Errorf("trouvé : %v", categories)
+	}
+}
+
+// oddNames lists a file and a folder that ordinary calls cannot open.
+type oddNames struct {
+	sysapi.FS
+	dir string
+}
+
+func (o oddNames) ReadDir(p string) ([]sysapi.Entry, error) {
+	if winpath.Equal(p, o.dir) {
+		return []sysapi.Entry{{Name: "a.exe."}, {Name: "b ", Dir: true}, {Name: "c.txt."}}, nil
+	}
+	return o.FS.ReadDir(p)
+}
+
+func TestOddNames(t *testing.T) {
+	_, sys := fake.New()
+	sys.FS = oddNames{sys.FS, sys.Env.AppData}
+	if rep := scan.Run(sys, rules.Default()); len(rep.Errors) != 2 || !strings.Contains(rep.Errors[0], `"a.exe."`) || !strings.Contains(rep.Errors[1], `"b "`) {
+		t.Errorf("noms inhabituels : %q", rep.Errors)
+	}
+}

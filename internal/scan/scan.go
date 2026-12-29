@@ -260,6 +260,12 @@ func (s *scanner) judge(f Finding, fam *rules.Family, cmd, why string) {
 		others := 0
 		for _, p := range paths {
 			threat, err := s.threat(p)
+			if threat == "" && strings.Contains(p, "%") && !strings.HasPrefix(p, "%") {
+				// Windows does not replace variables everywhere: a folder can
+				// really be named "%TEMP%".
+				t, e := s.ask(p, true)
+				threat, err = t, errors.Join(err, e)
+			}
 			if threat != "" {
 				why = strings.TrimSpace("Microsoft Defender y voit " + threat + ". " + why)
 				break
@@ -384,10 +390,14 @@ type answer struct {
 	err    error
 }
 
-// listed reports whether the folder of path still holds it.
+// listed reports whether the folder of path still holds it, or may do so.
 func (s *scanner) listed(path string) bool {
 	entries, err := s.sys.FS.ReadDir(winpath.Dir(path))
-	return err == nil && slices.ContainsFunc(entries, func(e sysapi.Entry) bool { return e.Name == winpath.Base(path) })
+	if err != nil {
+		return !errors.Is(err, sysapi.ErrNotExist)
+	}
+	base := winpath.LowerASCII(winpath.Base(path))
+	return slices.ContainsFunc(entries, func(e sysapi.Entry) bool { return winpath.LowerASCII(winpath.Clean(e.Name)) == base })
 }
 
 // threat asks the antivirus about a file. It reports an antivirus that does not
@@ -405,13 +415,13 @@ func (s *scanner) ask(path string, literal bool) (string, error) {
 	}
 	s.tell("Microsoft Defender vérifie " + winpath.Base(path))
 	t, err := s.sys.Antivirus(path, literal)
-	s.threats[key] = answer{threat: t}
 	if err == nil {
+		s.threats[key] = answer{threat: t}
 		return t, nil
 	}
 	if errors.Is(err, sysapi.ErrNotExist) {
 		if !literal || !s.listed(path) {
-			return "", nil
+			return "", nil // not kept: a literal path asks for more
 		}
 		err = errors.New("nom inhabituel, fichier introuvable") // it is there: do not call it clean
 	}

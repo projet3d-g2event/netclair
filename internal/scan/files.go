@@ -81,6 +81,12 @@ func (s *scanner) findPrograms(dir string, depth int, skip string) []found {
 		for _, e := range entries {
 			switch path := winpath.Join(p, e.Name); {
 			case e.Link:
+			case winpath.Base(path) != e.Name:
+				// Windows opens another file under such a name, "a.exe." for
+				// example.
+				if e.Dir && level < depth || guard.IsProgram(path) {
+					s.rep.Errors = append(s.rep.Errors, fmt.Sprintf("non vérifié, nom inhabituel : %q dans %s", e.Name, p))
+				}
 			case e.Dir:
 				if level < depth && !(level == 0 && skip != "" && strings.EqualFold(e.Name, skip)) {
 					walk(path, level+1)
