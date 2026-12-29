@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"netclair/internal/repair"
 	"netclair/internal/rules"
 	"netclair/internal/scan"
 	"netclair/internal/sysapi"
@@ -356,6 +357,83 @@ func TestScanThisMachine(t *testing.T) {
 	for _, f := range rep.Findings {
 		if f.Level == scan.Detected {
 			t.Errorf("faux positif : %s : %s", f.Title, f.Detail)
+		}
+	}
+}
+
+// A full repair of the real registry, on the test machines only: it uses the
+// real quarantine. The keys name programs that do not exist.
+func TestRepairRegistry(t *testing.T) {
+	if os.Getenv("CI") == "" {
+		t.Skip("seulement sur les machines de test")
+	}
+	sys, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys.Antivirus = nil // not useful here
+	const nt = `\SOFTWARE\Microsoft\Windows NT\CurrentVersion\`
+	const program = `C:\netclair-essai\absent.exe`
+	diverted := sysapi.Key{Path: "HKLM" + nt + `Image File Execution Options\netclair-essai.exe`, View: 64}
+	old := sysapi.Key{Path: "HKCU" + nt + "Windows", View: 64}
+	hidden := sysapi.Key{Path: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run`, View: 64}
+	adware := sysapi.Key{Path: `HKCU\SOFTWARE\InstallCore`, View: 64}
+	if _, err := sys.Reg.Values(adware); err == nil {
+		t.Fatal("cette machine a déjà la clé d'essai")
+	}
+	values := []struct {
+		k sysapi.Key
+		v sysapi.Value
+	}{
+		{diverted, sysapi.StringValue("Debugger", program)},
+		{old, sysapi.StringValue("Load", program)},
+		{hidden, sysapi.StringValue("NetClairEssai", program)},
+		{adware.Sub("Uninstall"), sysapi.StringValue("add_desc", program)},
+	}
+	for _, v := range values {
+		if err := sys.Reg.SetValue(v.k, v.v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		sys.Reg.DeleteKey(diverted)
+		sys.Reg.DeleteValue(old, "Load")
+		sys.Reg.DeleteValue(hidden, "NetClairEssai")
+		sys.Reg.DeleteKey(adware.Sub("Uninstall"))
+		sys.Reg.DeleteKey(adware)
+	}()
+	ours := func() (out []scan.Finding) {
+		for _, f := range scan.Run(sys, rules.Default()).Findings {
+			if strings.Contains(f.Detail, program) || strings.Contains(f.Detail, "InstallCore") {
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	found := ours()
+	if len(found) != len(values) {
+		t.Fatalf("%d résultats au lieu de %d : %+v", len(found), len(values), found)
+	}
+	e := &repair.Engine{Sys: sys}
+	s, err := e.Repair(found)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(winpath.Join(sys.Env.DataDir(), "Quarantine", s.ID))
+	for _, r := range s.Records {
+		if r.State != repair.Done {
+			t.Errorf("%s : %s %s", r.Text, r.State, r.Error)
+		}
+	}
+	if left := ours(); len(left) != 0 {
+		t.Errorf("reste après réparation : %+v", left)
+	}
+	if _, err := e.Restore(s.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range values {
+		if got, err := sys.Reg.GetValue(v.k, v.v.Name); err != nil || got.Text() != program {
+			t.Errorf("%s [%s] non restauré : %q %v", v.k, v.v.Name, got.Text(), err)
 		}
 	}
 }

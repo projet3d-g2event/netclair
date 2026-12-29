@@ -33,8 +33,9 @@ ne revient pas, sauf si vous déplacez le programme.
 
 ## Sources de détection
 
-- **Règles NetClair** : quelques familles documentées. Seules les règles vérifiées sont
-  cochées d'office.
+- **Règles NetClair** : des familles documentées, dont les clés de registre et dossiers
+  viennent de guides publics (Trend Micro, Spybot, BleepingComputer, MalwareTips), cités
+  dans `internal/rules/default.json`. Seules les règles vérifiées sont cochées d'office.
 - **[MalExt Sentry](https://github.com/toborrm9/malicious_extension_sentry)** : plus de
   6 000 extensions Chrome et Edge retirées pour publicité, espionnage, détournement de
   recherche ou logiciel malveillant. Toujours « À vérifier », car la liste peut contenir
@@ -50,6 +51,17 @@ NetClair n'envoie aucun fichier ni aucune liste. Defender applique ses propres r
 La liste d'extensions vient de MalExt Sentry, © 2026 toborrm9, sous licence
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Elle a été filtrée par motif de
 retrait et convertie au format de NetClair.
+
+## Registre
+
+NetClair analyse les programmes installés, les démarrages (`Run`, `RunOnce`,
+`Policies\Explorer\Run`, `Winlogon`, `AppInit_DLLs`, `Load`), les services, les programmes
+détournés (`Image File Execution Options`, `SilentProcessExit`), le proxy, le DNS, les
+stratégies et extensions des navigateurs, et les modules, pages et moteurs de recherche
+d'Internet Explorer.
+
+Il ne supprime pas les clés « orphelines » ou « inutiles » : cela n'accélère pas Windows et
+peut casser des programmes.
 
 ## Publier une version
 

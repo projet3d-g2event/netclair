@@ -1,15 +1,23 @@
 {
   "schema": 1,
-  "version": 2,
-  "date": "2026-12-28",
+  "version": 3,
+  "date": "2026-12-29",
   "families": [
     {
       "name": "Search Protect (ORBTR)",
       "verified": true,
-      "sources": ["https://forums.spybot.info/threads/manual-removal-guide-for-conduit-searchprotect.71968"],
-      "paths": ["%ProgramFiles%\\ORBTR"],
-      "registry": ["HKLM\\SOFTWARE\\ORBTR"],
-      "services": ["Orbiter"]
+      "sources": [
+        "https://forums.spybot.info/threads/manual-removal-guide-for-conduit-searchprotect.71968"
+      ],
+      "paths": [
+        "%ProgramFiles%\\ORBTR"
+      ],
+      "registry": [
+        "HKLM\\SOFTWARE\\ORBTR"
+      ],
+      "services": [
+        "Orbiter"
+      ]
     },
     {
       "name": "Conduit Search",
@@ -18,40 +26,354 @@
         "https://malwaretips.com/blogs/search-protect-by-conduit-removal/",
         "https://forums.spybot.info/threads/manual-removal-guide-for-conduit-searchprotect.71968"
       ],
-      "domains": ["search.conduit.com"]
+      "domains": [
+        "search.conduit.com"
+      ]
     },
     {
       "name": "Conduit Engine",
       "verified": true,
-      "sources": ["https://trendmicro.com/vinfo/br/threat-encyclopedia/malware/pua.win32.conduit.gq"],
-      "paths": ["%ProgramFiles%\\ConduitEngine"],
-      "registry": ["HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{30F9B915-B755-4826-820B-08FBA6BD249D}"]
+      "sources": [
+        "https://trendmicro.com/vinfo/br/threat-encyclopedia/malware/pua.win32.conduit.gq"
+      ],
+      "paths": [
+        "%ProgramFiles%\\ConduitEngine"
+      ],
+      "registry": [
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{30F9B915-B755-4826-820B-08FBA6BD249D}"
+      ]
     },
     {
       "name": "Search Protect (Client Connect)",
       "verified": false,
-      "sources": ["https://www.bleepingcomputer.com/virus-removal/remove-search-protect"],
-      "paths": ["%ProgramFiles%\\SearchProtect", "%SystemDrive%\\SearchProtect", "%LocalLow%\\Conduit"],
-      "registry": ["HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SearchProtect"],
-      "services": ["CltMngSvc"]
+      "sources": [
+        "https://www.bleepingcomputer.com/virus-removal/remove-search-protect"
+      ],
+      "paths": [
+        "%ProgramFiles%\\SearchProtect",
+        "%SystemDrive%\\SearchProtect",
+        "%LocalLow%\\Conduit"
+      ],
+      "registry": [
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SearchProtect"
+      ],
+      "services": [
+        "CltMngSvc"
+      ]
     },
     {
       "name": "Wajam",
       "verified": false,
-      "sources": ["https://www.bleepingcomputer.com/forums/t/606056/windows-7-computer-acting-slow/"],
-      "services": ["WajamUpdater"]
+      "sources": [
+        "https://www.bleepingcomputer.com/forums/t/606056/windows-7-computer-acting-slow/"
+      ],
+      "services": [
+        "WajamUpdater"
+      ]
     },
     {
       "name": "MyWebSearch",
       "verified": false,
-      "sources": ["https://www.bleepingcomputer.com/forums/t/606056/windows-7-computer-acting-slow/"],
-      "services": ["MyWebSearchService"]
+      "sources": [
+        "https://www.bleepingcomputer.com/forums/t/606056/windows-7-computer-acting-slow/"
+      ],
+      "services": [
+        "MyWebSearchService"
+      ]
+    },
+    {
+      "name": "Mindspark RadioRage",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/imported/fr/2017-2/manual-removal-guide-for-pu-mindspark-radiorage/"
+      ],
+      "paths": [
+        "%LocalAppData%\\RadioRageTooltab"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\RadioRage",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RadioRageTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark QuickWeatherTracker",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-quickweathertracker"
+      ],
+      "paths": [
+        "%LocalAppData%\\QuickWeatherTrackerTooltab"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\QuickWeatherTracker",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\QuickWeatherTrackerTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark RecipeSearch",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-recipesearch"
+      ],
+      "paths": [
+        "%LocalAppData%\\RecipeSearchTooltab"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RecipeSearchTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark SimpleHolidayRecipes",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-simpleholidayrecipes"
+      ],
+      "paths": [
+        "%LocalAppData%\\SimpleHolidayRecipesTooltab"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\SimpleHolidayRecipes",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SimpleHolidayRecipesTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark EasyHomeDecorating",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-easyhomedecorating"
+      ],
+      "paths": [
+        "%LocalAppData%\\EasyHomeDecoratingTooltab"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\EasyHomeDecorating",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EasyHomeDecoratingTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark EasyPackageTracker",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-easypackagetracker"
+      ],
+      "paths": [
+        "%LocalAppData%\\EasyPackageTrackerTooltab"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\EasyPackageTracker",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EasyPackageTrackerTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark FreeLocalWeather",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-freelocalweather"
+      ],
+      "paths": [
+        "%LocalAppData%\\FreeLocalWeatherTooltab"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\FreeLocalWeather",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FreeLocalWeatherTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark GardeningEnthusiast",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-gardenenthusiast"
+      ],
+      "paths": [
+        "%LocalAppData%\\GardeningEnthusiastTooltab"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\GardeningEnthusiast",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GardeningEnthusiastTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark AudioToAudio",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-audiotoaudio"
+      ],
+      "paths": [
+        "%LocalAppData%\\AudioToAudioTooltab",
+        "%LocalAppData%\\AudioToAudioChromeExtension"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\AudioToAudio",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AudioToAudioTooltab Uninstall Internet Explorer",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AudioToAudioChromeExtension"
+      ]
+    },
+    {
+      "name": "Mindspark EasyPDFCombine",
+      "verified": true,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/PUA.Win32.MyWebSearch.C"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\EasyPDFCombine",
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EasyPDFCombineTooltab Uninstall Internet Explorer"
+      ]
+    },
+    {
+      "name": "Mindspark FromDocToPDF",
+      "verified": true,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/adware.win32.mywebsearch.uyam"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\FromDocToPDF"
+      ]
+    },
+    {
+      "name": "Mindspark TransitSimplified",
+      "verified": true,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/pua.win32.mindspark.aa"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\TransitSimplified"
+      ]
+    },
+    {
+      "name": "Mindspark VideoScavenger",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-pu-mindspark-videoscavenger-2/"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\VideoScavenger_1e",
+        "HKLM\\SOFTWARE\\VideoScavenger_1e",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{c6549209-1ff1-4a5c-a815-981f64f34b19}",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{d047fe10-dfe2-45cf-9fbf-966b9e64920f}"
+      ]
+    },
+    {
+      "name": "Wajam (dossier et clé)",
+      "verified": true,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/adw_wajam"
+      ],
+      "paths": [
+        "%ProgramFiles%\\Wajam"
+      ],
+      "registry": [
+        "HKLM\\SOFTWARE\\Wajam"
+      ]
+    },
+    {
+      "name": "InstallCore",
+      "verified": true,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/pua.win32.installcore.usmanhobvo"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\InstallCore"
+      ]
+    },
+    {
+      "name": "Crossrider Plus-HD 8.1",
+      "verified": true,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/adw_crossrider"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\Plus-HD-8.1",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{11111111-1111-1111-1111-110511111108}"
+      ]
+    },
+    {
+      "name": "1ClickDownload (FTDownloader)",
+      "verified": true,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/adw_sweetim"
+      ],
+      "paths": [
+        "%ProgramFiles%\\FTDownloader.com"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\1ClickDownload",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\1ClickDownload"
+      ]
+    },
+    {
+      "name": "BrowseBurst",
+      "verified": true,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/adw_browseburst"
+      ],
+      "registry": [
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{ef05f09c-9b2a-43a0-8155-fab1d641215a}"
+      ]
+    },
+    {
+      "name": "KeepSurf",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/?p=16632"
+      ],
+      "paths": [
+        "%ProgramData%\\Surf! Ande kEep",
+        "%ProgramFiles%\\Surf! Ande kEep"
+      ],
+      "registry": [
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{98A32620-11A0-4221-2448-8257D88E0FDD}",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{A35CA8FF-CB7D-8361-1CB9-83219CD11C78}"
+      ]
+    },
+    {
+      "name": "SearchTheWeb",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/imported/fr/2017-2/manual-removal-guide-for-searchtheweb/"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\_gwss",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{F0C08B30-BA30-4FEB-924B-2E250CF0697D}"
+      ]
+    },
+    {
+      "name": "URLTool",
+      "verified": true,
+      "sources": [
+        "https://www.safer-networking.org/manual-removal-guide-for-win32-urltool-bho/"
+      ],
+      "registry": [
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{B2150688-1AA5-4698-90BE-C3CBECBB5786}"
+      ]
+    },
+    {
+      "name": "Mindspark (pages de recherche)",
+      "verified": false,
+      "sources": [
+        "https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/adware.win32.mywebsearch.uyam"
+      ],
+      "domains": [
+        "dl.myway.com"
+      ]
     },
     {
       "name": "Programmes signalés par MalwareTips",
       "verified": false,
-      "sources": ["https://malwaretips.com/blogs/search-protect-by-conduit-removal/"],
-      "programs": ["Search Protect", "Client-Connect_uninstaller", "DNS Unlocker", "Cinema Plus", "Price Minus", "SalesPlus", "TakeSave", "Save Daily Deals", "Savefier", "HostSecurePlugin"]
+      "sources": [
+        "https://malwaretips.com/blogs/search-protect-by-conduit-removal/"
+      ],
+      "programs": [
+        "Search Protect",
+        "Client-Connect_uninstaller",
+        "DNS Unlocker",
+        "Cinema Plus",
+        "Price Minus",
+        "SalesPlus",
+        "TakeSave",
+        "Save Daily Deals",
+        "Savefier",
+        "HostSecurePlugin"
+      ]
     }
   ]
 }

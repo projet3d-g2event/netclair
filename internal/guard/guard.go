@@ -86,12 +86,12 @@ func Static(sys *sysapi.System, a Action) error {
 	case LnkArgs:
 		return checkShortcut(&sys.Env, a.Path)
 	case RegDelete:
-		return checkValue(a.Key)
+		return checkValue(&sys.Env, a)
 	case RegSet:
 		if a.Set == nil {
 			return errors.New("valeur absente")
 		}
-		return checkValue(a.Key)
+		return checkValue(&sys.Env, a)
 	case RegKeyDelete:
 		return checkKey(a.Key)
 	case ServiceDisable:
@@ -249,7 +249,7 @@ const cv = `software\microsoft\windows\currentversion\`
 
 // Keys whose direct subkeys may be deleted.
 var keyParents = []string{
-	cv + `uninstall`, cv + `explorer\browser helper objects`, `software\microsoft\tracing`,
+	cv + `uninstall`, cv + `explorer\browser helper objects`, `software\microsoft\tracing`, `software\microsoft\internet explorer\searchscopes`,
 	`software\google\chrome\extensions`, `software\microsoft\edge\extensions`, `software\bravesoftware\brave\extensions`,
 }
 
@@ -274,9 +274,9 @@ func checkKey(k sysapi.Key) error {
 	return nil
 }
 
-// Keys whose values may be changed.
+// Keys whose values may all be changed.
 var valueKeys = []string{
-	cv + `run`, cv + `runonce`, cv + `internet settings`,
+	cv + `run`, cv + `runonce`, cv + `policies\explorer\run`, cv + `internet settings`,
 }
 
 // Browser policies: the values of these keys and of their subkeys.
@@ -287,7 +287,74 @@ var policyKeys = []string{
 
 const dnsKeys = `system\currentcontrolset\services\tcpip\parameters\interfaces`
 
-func checkValue(k sysapi.Key) error {
+const nt = `software\microsoft\windows nt\currentversion\`
+
+// WinlogonDefaults returns the normal values of the Winlogon key. Windows does
+// not open a session without them.
+func WinlogonDefaults(env *sysapi.Env) map[string]string {
+	return map[string]string{"Shell": "explorer.exe", "Userinit": winpath.Join(env.Windows, `system32\userinit.exe`) + ","}
+}
+
+// PageValues are the pages of Internet Explorer, in its Main key.
+var PageValues = []string{"Start Page", "Secondary Start Pages", "Search Page", "Search Bar", "Default_Page_URL", "Default_Search_URL"}
+
+var toolbarValue = regexp.MustCompile(`^\{[0-9A-Fa-f-]{36}\}$`)
+
+// checkNamed allows changes to single values of sensitive keys. p is the path
+// of the key in lower case.
+func checkNamed(env *sysapi.Env, hive, p string, a Action) bool {
+	name := a.ValueName
+	if a.Kind == RegSet {
+		name = a.Set.Name
+	}
+	is := func(names ...string) bool {
+		for _, n := range names {
+			if strings.EqualFold(n, name) {
+				return true
+			}
+		}
+		return false
+	}
+	// depth is the number of keys between root and p.
+	depth := func(root string) int {
+		rel, ok := winpath.Rel(root, p)
+		if !ok {
+			return 0
+		}
+		return strings.Count(rel, `\`) + 1
+	}
+	if a.Kind == RegSet {
+		if a.Set.Type != sysapi.RegSZ {
+			return false
+		}
+		switch p {
+		case nt + `winlogon`: // only back to normal
+			for n, normal := range WinlogonDefaults(env) {
+				if hive == "hklm" && is(n) && a.Set.Text() == normal {
+					return true
+				}
+			}
+		case nt + `windows`:
+			return a.Set.Text() == "" && (hive == "hklm" && is("AppInit_DLLs") || hive == "hkcu" && is("Load", "Run"))
+		}
+		return false
+	}
+	switch p {
+	case nt + `winlogon`: // of the user: Windows then uses the one above
+		return hive == "hkcu" && is("Shell")
+	case `software\microsoft\internet explorer\main`:
+		return is(PageValues...)
+	case `software\microsoft\internet explorer\toolbar`:
+		return toolbarValue.MatchString(name)
+	}
+	if n := depth(nt + `image file execution options`); n == 1 || n == 2 {
+		return hive == "hklm" && is("Debugger")
+	}
+	return depth(nt+`silentprocessexit`) == 1 && hive == "hklm" && is("MonitorProcess")
+}
+
+func checkValue(env *sysapi.Env, a Action) error {
+	k := a.Key
 	hive, p, err := splitKey(k)
 	if err != nil {
 		return err
@@ -301,6 +368,9 @@ func checkValue(k sysapi.Key) error {
 		if winpath.Within(v, p) {
 			return nil
 		}
+	}
+	if checkNamed(env, hive, p, a) {
+		return nil
 	}
 	if rel, ok := winpath.Rel(dnsKeys, p); ok && hive == "hklm" && !strings.Contains(rel, `\`) {
 		return nil

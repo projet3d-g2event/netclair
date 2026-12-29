@@ -21,24 +21,31 @@ func TestDemoMachine(t *testing.T) {
 		t.Errorf("erreurs : %v", rep.Errors)
 	}
 	want := map[string]scan.Level{
-		"Dossier de Search Protect (ORBTR)":              scan.Detected,
-		"Clé de Search Protect (ORBTR)":                  scan.Detected,
-		"Service Orbiter":                                scan.Detected,
-		"Lancé au démarrage : Home":                      scan.Detected,
-		"Lancé au démarrage : Updater":                   scan.Check,
-		"Lancé au démarrage : PromoHelper":               scan.Check,
-		"Fichier signalé : JeuGratuit_Setup.exe":         scan.Check,
-		"Proxy activé":                                   scan.Check,
-		"Site de sécurité bloqué : www.malwarebytes.com": scan.Check,
-		"Site redirigé : www.example.org":                scan.Check,
-		"Serveur DNS imposé : 203.0.113.53,203.0.113.54": scan.Check,
-		"Chrome : Chrome / HomepageLocation":             scan.Detected,
-		"Chrome : ExtensionInstallForcelist / 1":         scan.Check,
-		"Chrome : extension « Recherche Facile (démo) »": scan.Check,
-		"Chrome : page d'accueil ou recherche détournée": scan.Detected,
-		"Firefox : browser.startup.homepage":             scan.Detected,
-		"Raccourci Chrome modifié":                       scan.Detected,
-		`Tâche \OpenOffers`:                              scan.Check,
+		"Dossier de Search Protect (ORBTR)":                                 scan.Detected,
+		"Clé de Search Protect (ORBTR)":                                     scan.Detected,
+		"Service Orbiter":                                                   scan.Detected,
+		"Lancé au démarrage : Home":                                         scan.Detected,
+		"Lancé au démarrage : Updater":                                      scan.Check,
+		"Lancé au démarrage : PromoHelper":                                  scan.Check,
+		"Fichier signalé : JeuGratuit_Setup.exe":                            scan.Check,
+		"Proxy activé":                                                      scan.Check,
+		"Site de sécurité bloqué : www.malwarebytes.com":                    scan.Check,
+		"Site redirigé : www.example.org":                                   scan.Check,
+		"Serveur DNS imposé : 203.0.113.53,203.0.113.54":                    scan.Check,
+		"Chrome : Chrome / HomepageLocation":                                scan.Detected,
+		"Chrome : ExtensionInstallForcelist / 1":                            scan.Check,
+		"Chrome : extension « Recherche Facile (démo) »":                    scan.Check,
+		"Chrome : page d'accueil ou recherche détournée":                    scan.Detected,
+		"Firefox : browser.startup.homepage":                                scan.Detected,
+		"Raccourci Chrome modifié":                                          scan.Detected,
+		"Lancé au démarrage : Aide":                                         scan.Check,
+		"Ouverture de session modifiée : Userinit":                          scan.Check,
+		"Bibliothèque imposée aux programmes":                               scan.Check,
+		"Programme détourné : regedit.exe":                                  scan.Check,
+		"Module d'Internet Explorer {0a0a0a0a-1111-2222-3333-444444444444}": scan.Check,
+		"Internet Explorer : Start Page":                                    scan.Detected,
+		"Internet Explorer : moteur de recherche":                           scan.Detected,
+		`Tâche \OpenOffers`:                                                 scan.Check,
 	}
 	for _, f := range rep.Findings {
 		level, ok := want[f.Title]
@@ -268,7 +275,30 @@ func TestAntivirusFailsOften(t *testing.T) {
 }
 
 func TestCleanMachine(t *testing.T) {
-	_, sys := fake.New()
+	m, sys := fake.New()
+	const nt = `\SOFTWARE\Microsoft\Windows NT\CurrentVersion\`
+	const id = `{1FD49718-1D00-4B19-AF5F-070AF6D5D54C}`
+	const dll = `C:\Program Files (x86)\Microsoft\Edge\Application\BHO\ie_to_edge_bho.dll`
+	m.AddFile(dll, "x")
+	for _, v := range []struct {
+		path string
+		view int
+		v    sysapi.Value
+	}{
+		{"HKLM" + nt + "Winlogon", 64, sysapi.StringValue("Shell", "Explorer.exe")},
+		{"HKLM" + nt + "Winlogon", 64, sysapi.StringValue("Userinit", `C:\WINDOWS\system32\userinit.exe,`)},
+		{"HKLM" + nt + "Windows", 64, sysapi.StringValue("AppInit_DLLs", "")},
+		{"HKCU" + nt + "Windows", 64, sysapi.StringValue("Device", "PDF,winspool,Ne00:")},
+		{"HKLM" + nt + `Image File Execution Options\svchost.exe`, 64, sysapi.DWORDValue("MitigationOptions", 1)},
+		{`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects\` + id, 32, sysapi.StringValue("", "IEToEdge BHO")},
+		{`HKLM\SOFTWARE\Classes\CLSID\` + id + `\InprocServer32`, 32, sysapi.StringValue("", dll)},
+		{`HKCU\SOFTWARE\Microsoft\Internet Explorer\Main`, 64, sysapi.StringValue("Start Page", "http://go.microsoft.com/fwlink/p/?LinkId=255141")},
+		{`HKCU\SOFTWARE\Microsoft\Internet Explorer\SearchScopes\{0633EE93-D776-472f-A0FF-E1416B8B2E3A}`, 64, sysapi.StringValue("URL", "http://www.bing.com/search?q={searchTerms}")},
+	} {
+		if err := sys.Reg.SetValue(sysapi.Key{Path: v.path, View: v.view}, v.v); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if rep := scan.Run(sys, rules.Default()); len(rep.Findings)+len(rep.Errors) > 0 {
 		t.Errorf("machine propre : %v %v", rep.Findings, rep.Errors)
 	}
@@ -321,5 +351,60 @@ func TestRulesValidation(t *testing.T) {
 	}
 	if _, err := rules.Parse([]byte(`{"schema":99,"version":1}`)); err == nil {
 		t.Error("format futur accepté")
+	}
+}
+
+// The usual programs of a session can be written in several ways.
+func TestLogon(t *testing.T) {
+	for _, c := range []struct {
+		hive, name, text string
+		want             int
+	}{
+		{"HKLM", "Shell", `C:\Windows\explorer.exe`, 0},
+		{"HKLM", "Shell", `%SystemRoot%\explorer.exe`, 0},
+		{"HKLM", "Shell", `explorer.exe, C:\x\a.exe`, 1},
+		{"HKLM", "Shell", `C:\x\explorer.exe`, 1},
+		{"HKLM", "Userinit", `userinit.exe`, 0},
+		{"HKLM", "Userinit", `%windir%\system32\userinit.exe,`, 0},
+		{"HKLM", "Userinit", `C:\Windows\userinit.exe,`, 1},
+		{"HKLM", "Userinit", `C:\Windows\system32\userinit.exe C:\x\a.exe`, 1},
+		{"HKCU", "Shell", `explorer.exe`, 0},
+		{"HKCU", "Shell", `C:\x\a.exe`, 1},
+	} {
+		_, sys := fake.New()
+		k := sysapi.Key{Path: c.hive + `\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`, View: 64}
+		if err := sys.Reg.SetValue(k, sysapi.StringValue(c.name, c.text)); err != nil {
+			t.Fatal(err)
+		}
+		rep := scan.Run(sys, rules.Default())
+		if len(rep.Findings) != c.want || c.want == 1 && len(rep.Findings[0].Actions) != 1 {
+			t.Errorf("%s %s = %s : %+v", c.hive, c.name, c.text, rep.Findings)
+		}
+	}
+}
+
+// Every built-in rule must be repairable, and reported once.
+func TestBuiltInRules(t *testing.T) {
+	for _, fam := range rules.Default().Families {
+		for _, p := range fam.Registry {
+			_, sys := fake.New()
+			k := sysapi.Key{Path: p, View: 64}
+			if err := sys.Reg.SetValue(k, sysapi.StringValue("", "x")); err != nil {
+				t.Fatal(err)
+			}
+			rep := scan.Run(sys, rules.Default())
+			if len(rep.Findings) != 1 || len(rep.Findings[0].Actions) != 1 || rep.Findings[0].Family != fam.Name {
+				t.Errorf("%s : %+v", p, rep.Findings)
+			}
+		}
+		for _, p := range fam.Paths {
+			m, sys := fake.New()
+			full := sys.Env.Expand(p)[0]
+			m.AddFile(full+`\x`, "x")
+			rep := scan.Run(sys, rules.Default())
+			if len(rep.Findings) != 1 || len(rep.Findings[0].Actions) != 1 || rep.Findings[0].Family != fam.Name {
+				t.Errorf("%s : %+v", p, rep.Findings)
+			}
+		}
 	}
 }

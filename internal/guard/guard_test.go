@@ -137,3 +137,57 @@ func TestJunction(t *testing.T) {
 		t.Fatal("jonction vers Windows acceptée")
 	}
 }
+
+// Only some values of the sensitive keys can be changed, some of them only
+// back to normal.
+func TestNamedValues(t *testing.T) {
+	_, sys := fake.New()
+	const nt = `\SOFTWARE\Microsoft\Windows NT\CurrentVersion\`
+	const ie = `HKCU\SOFTWARE\Microsoft\Internet Explorer\`
+	del := func(p, name string) guard.Action {
+		return guard.Action{Kind: guard.RegDelete, Key: sysapi.Key{Path: p, View: 64}, ValueName: name}
+	}
+	set := func(p, name, text string) guard.Action {
+		v := sysapi.StringValue(name, text)
+		return guard.Action{Kind: guard.RegSet, Key: sysapi.Key{Path: p, View: 64}, Set: &v}
+	}
+	for _, c := range []struct {
+		a    guard.Action
+		want bool
+	}{
+		{set("HKLM"+nt+"Winlogon", "Shell", "explorer.exe"), true},
+		{set("HKLM"+nt+"Winlogon", "Userinit", `C:\Windows\system32\userinit.exe,`), true},
+		{set("HKLM"+nt+"Winlogon", "Shell", `C:\x.exe`), false},
+		{set("HKLM"+nt+"Winlogon", "Shell", ""), false},
+		{set("HKLM"+nt+"Winlogon", "Userinit", "explorer.exe"), false},
+		{set("HKLM"+nt+"Winlogon", "Autres", "explorer.exe"), false},
+		{del("HKLM"+nt+"Winlogon", "Shell"), false},
+		{del("HKLM"+nt+"Winlogon", "Userinit"), false},
+		{del("HKCU"+nt+"Winlogon", "Shell"), true},
+		{del("HKCU"+nt+"Winlogon", "Autre"), false},
+		{set("HKLM"+nt+"Windows", "AppInit_DLLs", ""), true},
+		{set("HKLM"+nt+"Windows", "AppInit_DLLs", `C:\x.dll`), false},
+		{del("HKLM"+nt+"Windows", "AppInit_DLLs"), false},
+		{set("HKCU"+nt+"Windows", "Load", ""), true},
+		{set("HKCU"+nt+"Windows", "Device", ""), false},
+		{del("HKLM"+nt+`Image File Execution Options\a.exe`, "Debugger"), true},
+		{del("HKLM"+nt+`Image File Execution Options\a.exe\0`, "debugger"), true},
+		{del("HKLM"+nt+`Image File Execution Options\a.exe`, "MitigationOptions"), false},
+		{del("HKLM"+nt+"Image File Execution Options", "Debugger"), false},
+		{set("HKLM"+nt+`Image File Execution Options\a.exe`, "Debugger", ""), false},
+		{del("HKLM"+nt+`SilentProcessExit\a.exe`, "MonitorProcess"), true},
+		{del("HKLM"+nt+`SilentProcessExit\a.exe`, "ReportingMode"), false},
+		{del(ie+"Main", "Start Page"), true},
+		{del(ie+"Main", "Autre"), false},
+		{del(ie+"Toolbar", "{0a0a0a0a-1111-2222-3333-444444444444}"), true},
+		{del(ie+"Toolbar", "Locked"), false},
+		{guard.Action{Kind: guard.RegKeyDelete, Key: sysapi.Key{Path: "HKLM" + nt + `Image File Execution Options\a.exe`, View: 64}}, false},
+		{guard.Action{Kind: guard.RegKeyDelete, Key: sysapi.Key{Path: ie + `SearchScopes\{a}`, View: 64}}, true},
+		{guard.Action{Kind: guard.RegKeyDelete, Key: sysapi.Key{Path: ie + "SearchScopes", View: 64}}, false},
+		{guard.Action{Kind: guard.RegKeyDelete, Key: sysapi.Key{Path: ie + "Main", View: 64}}, false},
+	} {
+		if err := guard.Static(sys, c.a); (err == nil) != c.want {
+			t.Errorf("%s [%s] : autorisé = %v, attendu %v", c.a, c.a.ValueName, err == nil, c.want)
+		}
+	}
+}

@@ -34,6 +34,21 @@ func Demo() (*Machine, *sysapi.System) {
 	m.Threats[low(helper)] = "Adware:Win32/Demo"
 	set(run, 64, sysapi.StringValue("PromoHelper", `"`+helper+`" /tray`))
 
+	const nt = `\SOFTWARE\Microsoft\Windows NT\CurrentVersion\`
+	set(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run`, 64, sysapi.StringValue("Aide", `C:\Program Files\Aide\aide.exe`))
+	set("HKLM"+nt+"Winlogon", 64, sysapi.StringValue("Shell", "explorer.exe"))
+	set("HKLM"+nt+"Winlogon", 64, sysapi.StringValue("Userinit", `C:\Windows\system32\userinit.exe,C:\Program Files\Aide\aide.exe`))
+	set("HKLM"+nt+"Windows", 32, sysapi.StringValue("AppInit_DLLs", `C:\Program Files\Aide\aide.dll`))
+	set("HKLM"+nt+`Image File Execution Options\regedit.exe`, 64, sysapi.StringValue("Debugger", `C:\Program Files\Aide\aide.exe`))
+	const toolbar = `C:\Program Files (x86)\Barre\barre.dll`
+	const barID = `{0a0a0a0a-1111-2222-3333-444444444444}`
+	m.AddFile(toolbar, "demo")
+	m.Threats[low(toolbar)] = "Adware:Win32/DemoBar"
+	set(`HKLM\SOFTWARE\Classes\CLSID\`+barID+`\InprocServer32`, 32, sysapi.StringValue("", toolbar))
+	set(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects\`+barID, 32, sysapi.StringValue("", "Barre"))
+	set(`HKCU\SOFTWARE\Microsoft\Internet Explorer\Main`, 64, sysapi.StringValue("Start Page", "http://search.conduit.com/?ie=1"))
+	set(`HKCU\SOFTWARE\Microsoft\Internet Explorer\SearchScopes\{demo}`, 64, sysapi.StringValue("URL", "http://search.conduit.com/?q={searchTerms}"))
+
 	const inet = `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings`
 	set(inet, 64, sysapi.DWORDValue("ProxyEnable", 1))
 	set(inet, 64, sysapi.StringValue("ProxyServer", "127.0.0.1:8877"))

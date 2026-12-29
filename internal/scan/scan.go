@@ -79,7 +79,7 @@ func Run(sys *sysapi.System, set *rules.Set) *Report {
 		s.rep.Warnings = append(s.rep.Warnings, "Ce PC fait partie d'un domaine : proxy et stratégies sont sans doute voulus par l'entreprise.")
 	}
 	for _, f := range []func(){
-		s.knownItems, s.programs, s.services, s.startup, s.tasks, s.proxy, s.hosts, s.dns,
+		s.knownItems, s.programs, s.services, s.startup, s.tasks, s.logon, s.diverted, s.internetExplorer, s.proxy, s.hosts, s.dns,
 		s.policies, s.externalExtensions, s.chromium, s.firefox, s.shortcuts, s.downloads,
 	} {
 		f()
@@ -181,10 +181,12 @@ func contains(list []string, v string) bool {
 
 // views returns the registry views where a path can differ.
 func views(path string) []int {
-	if strings.HasPrefix(strings.ToUpper(path), `HKLM\SOFTWARE\`) && !strings.HasPrefix(strings.ToUpper(path), `HKLM\SOFTWARE\POLICIES\`) {
-		return []int{64, 32}
+	u := strings.ToUpper(path)
+	if !strings.HasPrefix(u, `HKLM\SOFTWARE\`) || strings.HasPrefix(u, `HKLM\SOFTWARE\POLICIES\`) ||
+		strings.HasPrefix(u, `HKLM\SOFTWARE\MICROSOFT\WINDOWS\CURRENTVERSION\POLICIES\`) {
+		return []int{64}
 	}
-	return []int{64}
+	return []int{64, 32}
 }
 
 func (s *scanner) knownItems() {
@@ -448,9 +450,11 @@ func (s *scanner) services() {
 	}
 }
 
+const hiddenRun = `Policies\Explorer\Run`
+
 func (s *scanner) startup() {
 	for _, root := range []string{"HKLM", "HKCU"} {
-		for _, name := range []string{"Run", "RunOnce"} {
+		for _, name := range []string{"Run", "RunOnce", hiddenRun} {
 			path := root + `\SOFTWARE\Microsoft\Windows\CurrentVersion\` + name
 			for _, view := range views(path) {
 				k := sysapi.Key{Path: path, View: view}
@@ -468,7 +472,11 @@ func (s *scanner) startup() {
 					}
 					f := Finding{Category: "Démarrage", Title: "Lancé au démarrage : " + v.Name, Detail: k.String() + " = " + cmd,
 						Actions: []guard.Action{{Kind: guard.RegDelete, Key: k, ValueName: v.Name, Expect: &v}}}
-					s.judge(f, fam, cmd, s.suspicious(cmd))
+					why := s.suspicious(cmd)
+					if name == hiddenRun {
+						why = strings.TrimSpace("Démarrage caché, que le Gestionnaire des tâches ne montre pas. Rare hors d'une entreprise. " + why)
+					}
+					s.judge(f, fam, cmd, why)
 				}
 			}
 		}
