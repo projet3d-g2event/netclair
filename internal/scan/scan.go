@@ -406,7 +406,10 @@ func (s *scanner) threat(path string) (string, error) {
 // downloads reports the installers that the antivirus knows. It runs last: it
 // is the least urgent use of the antivirus.
 func (s *scanner) downloads() {
-	dir := winpath.Join(s.sys.Env.Profile, "Downloads")
+	dir := s.sys.Env.Downloads
+	if dir == "" {
+		return
+	}
 	entries, err := s.sys.FS.ReadDir(dir)
 	if s.fail(err) {
 		return

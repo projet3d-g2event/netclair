@@ -234,7 +234,9 @@ func (s *scanner) module(title, id string, k sysapi.Key, a guard.Action) {
 	if user != "" && machine != "" && winpath.LowerASCII(user) != winpath.LowerASCII(machine) {
 		why = "Un réglage de l'utilisateur remplace le fichier installé pour tout le PC."
 	}
+	var simple []string // rules name folders in their simplest form
 	for _, file := range files {
+		simple = append(simple, winpath.Clean(file))
 		if strings.Contains(file, "%") {
 			why = strings.TrimSpace(why + " Le chemin contient une variable inconnue.")
 		} else if p := strings.ReplaceAll(file, "/", `\`); strings.HasPrefix(p, `\`) || strings.HasPrefix(strings.ToLower(p), "file:") {
@@ -245,7 +247,7 @@ func (s *scanner) module(title, id string, k sysapi.Key, a guard.Action) {
 	}
 	all := strings.Join(files, `" "`) // a quote ends a path
 	s.judge(Finding{Category: "Registre", Title: title + " " + id, Detail: k.String() + " = " + strings.Join(files, " ; "), Actions: []guard.Action{a}},
-		s.familyOf(all), all, why)
+		s.familyOf(all+`" "`+strings.Join(simple, `" "`)), all, why)
 }
 
 var localPath = regexp.MustCompile(`^[A-Za-z]:\\`)

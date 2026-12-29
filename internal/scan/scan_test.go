@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"netclair/internal/fake"
+	"netclair/internal/repair"
 	"netclair/internal/rules"
 	"netclair/internal/scan"
 	"netclair/internal/sysapi"
@@ -404,10 +405,69 @@ func TestBuiltInRules(t *testing.T) {
 			m, sys := fake.New()
 			full := sys.Env.Expand(p)[0]
 			m.AddFile(full+`\x`, "x")
-			rep := scan.Run(sys, rules.Default())
-			if len(rep.Findings) != 1 || len(rep.Findings[0].Actions) != 1 || rep.Findings[0].Family != fam.Name {
-				t.Errorf("%s : %+v", p, rep.Findings)
+			n := 0
+			for _, f := range scan.Run(sys, rules.Default()).Findings {
+				if len(f.Actions) == 1 && f.Family == fam.Name {
+					n++
+				}
 			}
+			if n != 1 {
+				t.Errorf("%s : %d résultats", p, n)
+			}
+		}
+	}
+}
+
+// OneBrowser as seen on a real PC.
+func TestOneBrowser(t *testing.T) {
+	m, sys := fake.New()
+	m.AddFile(sys.Env.LocalAppData+`\OB\Application\OneBrowser.exe`, "x")
+	for _, p := range []string{`HKCU\SOFTWARE\OneBrowser`, `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OB`} {
+		if err := sys.Reg.SetValue(sysapi.Key{Path: p, View: 64}, sysapi.StringValue("DisplayName", "OneBrowser")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep := scan.Run(sys, rules.Default())
+	if len(rep.Findings) != 4 || rep.Findings[0].Level != scan.Detected || rep.Findings[1].Level != scan.Detected || rep.Findings[2].Level != scan.Check {
+		t.Fatalf("OneBrowser : %+v", rep.Findings)
+	}
+	s, err := (&repair.Engine{Sys: sys}).Repair(rep.Findings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range s.Records {
+		if r.State != repair.Done {
+			t.Errorf("%s : %s", r.Text, r.Error)
+		}
+	}
+	if _, err := (&repair.Engine{Sys: sys}).Restore(s.ID, nil); err != nil {
+		t.Errorf("restauration : %v", err)
+	}
+	if after := scan.Run(sys, rules.Default()); len(after.Findings) != 4 {
+		t.Errorf("après restauration : %+v", after.Findings)
+	}
+}
+
+func TestDownloadsElsewhere(t *testing.T) {
+	m, sys := fake.New()
+	sys.Env.Downloads = `D:\Downloads`
+	m.AddFile(`D:\Downloads\a.exe`, "x")
+	m.Threats[`d:\downloads\a.exe`] = badThreat
+	if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != 1 {
+		t.Errorf("téléchargements : %+v", rep)
+	}
+}
+
+// The extension of Adobe Acrobat is not reported when it comes from the store.
+func TestAcrobat(t *testing.T) {
+	_, sys := fake.New()
+	k := sysapi.Key{Path: `HKLM\SOFTWARE\Google\Chrome\Extensions\efaidnbmnnnibpcajpcglclefindmkaj`, View: 32}
+	for i, name := range []string{"update_url", "path"} {
+		if err := sys.Reg.SetValue(k, sysapi.StringValue(name, "x")); err != nil {
+			t.Fatal(err)
+		}
+		if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != i {
+			t.Errorf("%s : %+v", name, rep.Findings)
 		}
 	}
 }
@@ -475,6 +535,29 @@ func TestModules(t *testing.T) {
 		set("HKCU"+class, "", c.user)
 		if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != c.want || len(rep.Errors) > 0 {
 			t.Errorf("%s : %+v %v", c.name, rep.Findings, rep.Errors)
+		}
+	}
+}
+
+// A rule must match the folder of a module however its path is written.
+func TestModuleOfFamily(t *testing.T) {
+	const id = `{0a0a0a0a-1111-2222-3333-444444444444}`
+	for _, file := range []string{
+		`C:\Program Files\Wajam\a.dll`, `C:/Program Files/Wajam/a.dll`, `C:\Program Files\\Wajam\a.dll`,
+		`C:\Program Files\.\Wajam\a.dll`, `C:\Program Files\x\..\Wajam\a.dll`, `file:///C:/Program Files/Wajam/a.dll`,
+		`%ProgramFiles%\Wajam\a.dll`, `\\?\C:\Program Files\Wajam\a.dll`,
+	} {
+		_, sys := fake.New()
+		for path, text := range map[string]string{
+			`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects\` + id: "x",
+			`HKLM\SOFTWARE\Classes\CLSID\` + id + `\InprocServer32`:                                file,
+		} {
+			if err := sys.Reg.SetValue(sysapi.Key{Path: path, View: 64}, sysapi.StringValue("", text)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if rep := scan.Run(sys, rules.Default()); len(rep.Findings) != 1 || rep.Findings[0].Level != scan.Detected {
+			t.Errorf("%s : %+v", file, rep.Findings)
 		}
 	}
 }

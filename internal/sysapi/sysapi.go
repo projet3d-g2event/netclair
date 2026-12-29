@@ -173,6 +173,7 @@ type Env struct {
 	LocalAppData    string
 	LocalLow        string
 	Temp            string
+	Downloads       string // can be on another drive
 	// ShortcutDirs are searched for browser shortcuts.
 	ShortcutDirs []string
 	// Managed is true when the machine belongs to a domain.

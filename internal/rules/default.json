@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": 3,
+  "version": 4,
   "date": "2026-12-29",
   "families": [
     {
@@ -41,6 +41,73 @@
       ],
       "registry": [
         "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{30F9B915-B755-4826-820B-08FBA6BD249D}"
+      ]
+    },
+    {
+      "name": "OneBrowser",
+      "verified": true,
+      "sources": [
+        "https://www.enigmasoftware.com/onebrowser-removal/",
+        "https://blog.gridinsoft.com/onebrowser-removal/",
+        "https://trojan-killer.net/onebupdate-onebrowser-bundle-removal/",
+        "https://www.team-it-group.de/blog/sparkonsoft-onebrowser-malware-soc-fallstudie"
+      ],
+      "paths": [
+        "%LocalAppData%\\OneBrowser",
+        "%LocalAppData%\\OB\\OneBUpdate",
+        "%LocalAppData%\\OB\\Application\\OneBrowser.exe"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\OneBrowser",
+        "HKLM\\SOFTWARE\\OneBrowser",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OneBrowser"
+      ],
+      "services": [
+        "onebupdate",
+        "obupdate",
+        "oibupdate"
+      ],
+      "tasks": [
+        "\\OBUpdate",
+        "\\OneBUpdate"
+      ]
+    },
+    {
+      "name": "OneBrowser (dossiers et clés « OB »)",
+      "verified": false,
+      "sources": [
+        "https://www.enigmasoftware.com/onebrowser-removal/",
+        "https://blog.gridinsoft.com/onebrowser-removal/"
+      ],
+      "paths": [
+        "%LocalAppData%\\OB",
+        "%ProgramFiles%\\OB",
+        "%ProgramFiles%\\OIB"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OB",
+        "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\OB",
+        "HKLM\\SOFTWARE\\OB",
+        "HKCU\\SOFTWARE\\OIB",
+        "HKLM\\SOFTWARE\\OIB"
+      ]
+    },
+    {
+      "name": "PDF Spark (SparkOnSoft)",
+      "verified": true,
+      "sources": [
+        "https://www.team-it-group.de/blog/sparkonsoft-onebrowser-malware-soc-fallstudie",
+        "https://www.malwarebytes.com/blog/detections/pup-optional-sparkonsoft"
+      ],
+      "paths": [
+        "%LocalAppData%\\PDFProton"
+      ],
+      "registry": [
+        "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PDF_Spark_is1"
+      ],
+      "domains": [
+        "sparkonsoft.com",
+        "oneinternetbrowser.com"
       ]
     },
     {

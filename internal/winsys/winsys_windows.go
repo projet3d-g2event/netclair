@@ -57,6 +57,9 @@ func New() (*sysapi.System, error) {
 	}
 	env.SystemDrive = filepath.VolumeName(env.Windows)
 	env.Temp = winpath.Clean(os.TempDir())
+	if p, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0); err == nil {
+		env.Downloads = winpath.Clean(p)
+	}
 	for _, id := range []*windows.KNOWNFOLDERID{windows.FOLDERID_Desktop, windows.FOLDERID_PublicDesktop,
 		windows.FOLDERID_StartMenu, windows.FOLDERID_CommonStartMenu, windows.FOLDERID_QuickLaunch} {
 		if p, err := windows.KnownFolderPath(id, 0); err == nil {

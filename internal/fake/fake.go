@@ -60,7 +60,7 @@ func New() (*Machine, *sysapi.System) {
 		ProgramFiles: `C:\Program Files`, ProgramFilesX86: `C:\Program Files (x86)`,
 		ProgramData: `C:\ProgramData`, Profile: user, Public: `C:\Users\Public`,
 		AppData: user + `\AppData\Roaming`, LocalAppData: user + `\AppData\Local`,
-		LocalLow: user + `\AppData\LocalLow`, Temp: user + `\AppData\Local\Temp`,
+		LocalLow: user + `\AppData\LocalLow`, Temp: user + `\AppData\Local\Temp`, Downloads: user + `\Downloads`,
 		ShortcutDirs: []string{user + `\Desktop`},
 	}
 	for _, d := range []string{env.Windows, env.ProgramFiles, env.ProgramFilesX86, env.ProgramData, env.AppData, env.LocalAppData, env.LocalLow, env.Temp, user + `\Desktop`} {

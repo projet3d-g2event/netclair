@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -75,6 +76,9 @@ func (s *scanner) policyKey(browser string, k sysapi.Key, names []string, advice
 	}
 }
 
+// acrobat is the extension that Adobe Acrobat adds to Chrome.
+const acrobat = "efaidnbmnnnibpcajpcglclefindmkaj"
+
 func (s *scanner) externalExtensions() {
 	for _, root := range []string{"HKLM", "HKCU"} {
 		for _, b := range chromiumBrowsers {
@@ -89,6 +93,9 @@ func (s *scanner) externalExtensions() {
 					continue
 				}
 				for _, id := range ids {
+					if _, err := s.sys.Reg.GetValue(k.Sub(id), "path"); id == acrobat && errors.Is(err, sysapi.ErrNotExist) {
+						continue // comes from the store of the browser
+					}
 					f := Finding{Category: "Extensions", Title: b.name + " : extension ajoutée par un programme", Detail: k.Sub(id).String(),
 						Advice:  "Certains logiciels légitimes ajoutent ainsi leur extension (antivirus, gestionnaire de mots de passe).",
 						Actions: []guard.Action{{Kind: guard.RegKeyDelete, Key: k.Sub(id)}}}
