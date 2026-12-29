@@ -323,7 +323,9 @@ func TestScanAsksDefender(t *testing.T) {
 	rep := scan.Run(sys, rules.Default())
 	for _, f := range rep.Findings {
 		if f.Title == "Fichier signalé : essai.exe" && strings.Contains(f.Advice, "EICAR") {
-			sys.Env.ProgramData = t.TempDir()
+			if sys.Env.ProgramData, err = sys.FS.RealPath(t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
 			e := &repair.Engine{Sys: sys}
 			s, err := e.Repair([]scan.Finding{f})
 			if err != nil {
