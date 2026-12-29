@@ -304,9 +304,11 @@ func TestScanAsksDefender(t *testing.T) {
 	if sys.Antivirus == nil {
 		t.Fatal("Defender n'est pas branché")
 	}
-	sys.Env.Profile = t.TempDir()
-	p := filepath.Join(sys.Env.Profile, "Downloads", "essai.exe")
-	os.Mkdir(filepath.Dir(p), 0o755)
+	if sys.Env.Downloads == "" {
+		t.Error("dossier Téléchargements introuvable")
+	}
+	sys.Env.Downloads = t.TempDir()
+	p := filepath.Join(sys.Env.Downloads, "essai.exe")
 	eicar := strings.NewReplacer("1", "EICAR", "2", "ANTIVIRUS").Replace(`X5O!P%@AP[4\PZX54(P^)7CC)7}$1-STANDARD-2-TEST-FILE!$H+H*`)
 	if err := os.WriteFile(p, []byte(eicar), 0o644); err != nil {
 		t.Skipf("fichier de test bloqué : %v", err)
