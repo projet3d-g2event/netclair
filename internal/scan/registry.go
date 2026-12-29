@@ -213,8 +213,9 @@ func (s *scanner) module(title, id string, k sysapi.Key, a guard.Action) {
 			if len(file) > 8 && strings.EqualFold(file[:8], "file:///") {
 				file = file[8:]
 			}
-			file = winpath.Clean(file)
-			if !contains(files, file) {
+			// Keep the path as written: Windows does not simplify all of them,
+			// and tells apart letters that Unicode folding equates.
+			if !slices.ContainsFunc(files, func(f string) bool { return winpath.LowerASCII(f) == winpath.LowerASCII(file) }) {
 				files = append(files, file)
 			}
 			if name == "" && c.View == k.View {
@@ -236,6 +237,8 @@ func (s *scanner) module(title, id string, k sysapi.Key, a guard.Action) {
 	for _, file := range files {
 		if strings.Contains(file, "%") {
 			why = strings.TrimSpace(why + " Le chemin contient une variable inconnue.")
+		} else if p := strings.ReplaceAll(file, "/", `\`); strings.HasPrefix(p, `\`) || strings.HasPrefix(strings.ToLower(p), "file:") {
+			why = strings.TrimSpace(why + " Ce module est chargé depuis le réseau ou par un chemin inhabituel.")
 		} else if s.inUserFolder(file) {
 			why = strings.TrimSpace(why + " Ce module est chargé depuis un dossier utilisateur.")
 		}
@@ -245,11 +248,17 @@ func (s *scanner) module(title, id string, k sysapi.Key, a guard.Action) {
 		s.familyOf(all), all, why)
 }
 
-// inUserFolder follows links and short names, when the file exists.
+var localPath = regexp.MustCompile(`^[A-Za-z]:\\`)
+
+// inUserFolder follows links and short names, when the file exists. It does not
+// open network paths: that would send the account of the user to a server.
 func (s *scanner) inUserFolder(file string) bool {
+	file = winpath.Clean(file)
 	paths := []string{file}
-	if real, err := s.sys.FS.RealPath(file); err == nil {
-		paths = append(paths, real)
+	if localPath.MatchString(file) {
+		if real, err := s.sys.FS.RealPath(file); err == nil {
+			paths = append(paths, real)
+		}
 	}
 	for _, dir := range []string{s.sys.Env.LocalAppData, s.sys.Env.AppData, s.sys.Env.LocalLow, s.sys.Env.Temp} {
 		for _, p := range paths {

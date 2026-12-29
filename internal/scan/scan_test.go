@@ -412,6 +412,19 @@ func TestBuiltInRules(t *testing.T) {
 	}
 }
 
+// localOnly fails the test when a network path is opened.
+type localOnly struct {
+	sysapi.FS
+	t *testing.T
+}
+
+func (l localOnly) RealPath(p string) (string, error) {
+	if strings.HasPrefix(p, `\\`) {
+		l.t.Errorf("chemin réseau ouvert : %s", p)
+	}
+	return l.FS.RealPath(p)
+}
+
 // The library of a module can be written, or hidden, in several ways.
 func TestModules(t *testing.T) {
 	const id = `{0a0a0a0a-1111-2222-3333-444444444444}`
@@ -432,6 +445,11 @@ func TestModules(t *testing.T) {
 		{"inconnue", `%AILLEURS%\a.dll`, "", "", 1},
 		{"système", `%SystemRoot%\System32\a.dll`, "", "", 0},
 		{"lien", `C:\Lien\a.dll`, "", "", 1},
+		{"réseau", `\\serveur\partage\a.dll`, "", "", 1},
+		{"réseau, barres", `//serveur/partage/a.dll`, "", "", 1},
+		{"réseau, adresse", `mscoree.dll`, "", "file://serveur/partage/a.dll", 1},
+		{"chemin littéral", `\\?\C:\Program Files\Bon\bon.dll`, "", "", 1},
+		{"lettres voisines", `C:\Program Files\Autres\a.dll`, "C:\\Program Files\\Autre\u017f\\a.dll", "", 1},
 		{".NET", `mscoree.dll`, "", "file:///C:/Users/Demo/AppData/Local/x/a.dll", 1},
 		{".NET ordinaire", `mscoree.dll`, "", "file:///C:/Program Files/Bon/bon.dll", 0},
 	} {
@@ -441,6 +459,7 @@ func TestModules(t *testing.T) {
 		m.Threats[strings.ToLower(bad)] = badThreat
 		m.AddFile(`C:\Lien\a.dll`, "x")
 		m.Links[strings.ToLower(`C:\Lien`)] = sys.Env.LocalAppData + `\x`
+		sys.FS = localOnly{sys.FS, t}
 		set := func(path, name, text string) {
 			if text == "" {
 				return
