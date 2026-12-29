@@ -77,7 +77,7 @@ func writeShortcut(file, target string) error {
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil {
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil && err != windows.Errno(windows.S_FALSE) { // S_FALSE: already done
 		return err
 	}
 	defer windows.CoUninitialize()
