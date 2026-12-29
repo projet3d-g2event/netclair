@@ -15,7 +15,7 @@ import (
 // downloads reports the programs of the Downloads folder that the antivirus
 // knows.
 func (s *scanner) downloads() {
-	s.askAbout("Téléchargements", s.findPrograms(s.sys.Env.Downloads, 0, nil))
+	s.askAbout("Téléchargements", s.findPrograms(s.sys.Env.Downloads, 0, ""))
 }
 
 // maxDepth is how many folders below a data folder are searched: enough for
@@ -32,11 +32,13 @@ func (s *scanner) dataFolders() {
 	seen := map[string]bool{}
 	for _, d := range []struct {
 		path string
-		skip func(string) bool
+		skip string
 	}{
-		{env.Temp, nil}, {winpath.Join(env.Windows, "Temp"), nil},
-		{env.LocalAppData, func(n string) bool { return guard.Kept(n) || strings.EqualFold(n, "Temp") }},
-		{env.AppData, guard.Kept}, {env.LocalLow, guard.Kept}, {env.ProgramData, guard.Kept},
+		// Every folder that a program of the user can write to is searched,
+		// whatever its name. Only administrators can write to that of NetClair,
+		// which holds the quarantine.
+		{env.Temp, ""}, {winpath.Join(env.Windows, "Temp"), ""},
+		{env.LocalAppData, ""}, {env.AppData, ""}, {env.LocalLow, ""}, {env.ProgramData, winpath.Base(env.DataDir())},
 	} {
 		if d.path == "" || winpath.Within(d.path, env.Profile) { // a wrong TEMP variable
 			continue
@@ -57,9 +59,8 @@ type found struct {
 }
 
 // findPrograms lists the programs of dir and of its subfolders down to depth.
-// skip tells which folders directly in dir to leave out. Links are not
-// followed.
-func (s *scanner) findPrograms(dir string, depth int, skip func(string) bool) []found {
+// skip is a folder directly in dir to leave out. Links are not followed.
+func (s *scanner) findPrograms(dir string, depth int, skip string) []found {
 	if dir == "" {
 		return nil
 	}
@@ -83,7 +84,7 @@ func (s *scanner) findPrograms(dir string, depth int, skip func(string) bool) []
 			switch path := winpath.Join(p, e.Name); {
 			case e.Link:
 			case e.Dir:
-				if level < depth && !(level == 0 && skip != nil && skip(e.Name)) {
+				if level < depth && !(level == 0 && skip != "" && strings.EqualFold(e.Name, skip)) {
 					walk(path, level+1)
 				}
 			case guard.IsProgram(e.Name):

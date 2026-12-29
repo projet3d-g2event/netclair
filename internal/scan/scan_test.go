@@ -584,8 +584,8 @@ func TestProgress(t *testing.T) {
 	}
 }
 
-// Programs of the temporary and data folders are checked, except those of
-// Windows, of NetClair, and those too deep.
+// Programs of the temporary and data folders are checked whatever the name
+// of the folder, except the quarantine and those too deep.
 func TestDataFolders(t *testing.T) {
 	m, sys := fake.New()
 	env := &sys.Env
@@ -593,8 +593,12 @@ func TestDataFolders(t *testing.T) {
 		env.Temp + `\nsx1.tmp\a.exe`, env.LocalAppData + `\X\Application\1.0\a.exe`, env.AppData + `\a.vbs`,
 		env.LocalLow + `\X\a.exe`, env.ProgramData + `\X\a.scr`, env.Windows + `\Temp\a.exe`,
 	}
+	// Reported, but left as they are.
+	kept := []string{env.ProgramData + `\Microsoft\X\a.exe`, env.LocalAppData + `\Packages\X\a.exe`, env.AppData + `\Microsoft\a.exe`}
+	want = append(want, env.LocalAppData+`\MicrosoftUpdate\a.exe`, env.AppData+`\Windows Helper\a.exe`)
+	want = append(want, kept...)
 	for _, p := range append([]string{
-		env.ProgramData + `\Microsoft\X\a.exe`, env.DataDir() + `\Quarantine\a.exe`, env.LocalAppData + `\Packages\X\a.exe`,
+		env.DataDir() + `\Quarantine\a.exe`,
 		env.LocalAppData + `\1\2\3\4\a.exe`, env.AppData + `\X\a.txt`,
 	}, want...) {
 		m.AddFile(p, "x")
@@ -603,7 +607,7 @@ func TestDataFolders(t *testing.T) {
 	rep := scan.Run(sys, rules.Default())
 	var got []string
 	for _, f := range rep.Findings {
-		if len(f.Actions) != 1 || f.Level != scan.Check {
+		if (len(f.Actions) == 0) != slices.Contains(kept, f.Detail) || f.Level != scan.Check {
 			t.Errorf("%s : %+v", f.Detail, f)
 		}
 		got = append(got, f.Detail)

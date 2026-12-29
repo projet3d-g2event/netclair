@@ -217,6 +217,8 @@ func TestDownloads(t *testing.T) {
 		{``, `C:\ProgramData\X\a.exe`, true},
 		{``, `C:\ProgramData\Microsoft\Windows Defender\a.exe`, false},
 		{``, `C:\ProgramData\NetClair\a.exe`, false},
+		{``, `C:\ProgramData\MicrosoftUpdate\a.exe`, true},
+		{``, `C:\Users\Demo\AppData\Local\Windows Helper\a.exe`, true},
 		{``, `C:\ProgramData\Package Cache\a.exe`, false},
 		{``, `C:\Users\Demo\AppData\Roaming\X\a.vbs`, true},
 		{``, `C:\Users\Demo\AppData\Local\Packages\X\a.exe`, false},

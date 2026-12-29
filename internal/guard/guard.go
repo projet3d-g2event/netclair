@@ -218,13 +218,9 @@ var programExts = set(".exe", ".msi", ".scr", ".com", ".pif", ".bat", ".cmd", ".
 // IsProgram reports whether Windows runs a file with this name.
 func IsProgram(name string) bool { return programExts[winpath.Ext(name)] }
 
-// Kept reports whether first, a folder directly below AppData or ProgramData,
-// belongs to Windows, to its applications or to NetClair.
-func Kept(first string) bool {
-	first = strings.ToLower(first)
-	return first == "packages" || first == "package cache" || first == "netclair" ||
-		strings.HasPrefix(first, "microsoft") || strings.HasPrefix(first, "windows")
-}
+// Folders directly below AppData or ProgramData whose programs stay as they
+// are. The names are exact: any program can create "Microsoft Update".
+var keepBlocked = set("microsoft", "microsoft onedrive", "packages", "package cache", "netclair")
 
 // checkBlock allows the programs that are directly in the Downloads folder, or
 // anywhere in the temporary and data folders. The user chooses some of these
@@ -247,7 +243,7 @@ func checkBlock(env *sysapi.Env, path string) error {
 	}
 	for _, d := range []string{env.LocalLow, env.LocalAppData, env.AppData, env.ProgramData} {
 		if rel, ok := winpath.Rel(d, p); ok {
-			if first, _, deeper := strings.Cut(rel, `\`); deeper && Kept(first) {
+			if first, _, deeper := strings.Cut(rel, `\`); deeper && keepBlocked[strings.ToLower(first)] {
 				return protected(p)
 			}
 			return nil
