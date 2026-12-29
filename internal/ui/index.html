@@ -50,6 +50,17 @@ details { font-size: 13.5px; } summary { cursor: pointer; color: var(--accent); 
 pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 Consolas, ui-monospace, monospace; }
 .bar { display: flex; gap: 12px; align-items: center; } .bar h2 { margin-right: auto; }
 #count { margin-right: auto; }
+#progress { max-width: 560px; margin: 40px auto; }
+#progress progress { width: 100%; height: 14px; accent-color: var(--accent); }
+#progress .bar strong { margin-right: auto; }
+#progress .bar span { color: var(--muted); font-variant-numeric: tabular-nums; }
+#progress .detail { min-height: 1.45em; margin: 4px 0 16px; }
+#progress ol { list-style: none; margin: 0; padding: 0; }
+#progress li { padding: 3px 0 3px 28px; position: relative; color: var(--muted); }
+#progress li::before { content: "○"; position: absolute; left: 4px; }
+#progress li.done::before { content: "✓"; color: var(--accent); }
+#progress li.now { color: var(--text); font-weight: 600; }
+#progress li.now::before { content: "▸"; color: var(--accent); }
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); max-width: 460px; padding: 24px; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog h2 { margin-top: 0; font-size: 18px; } dialog .bar { justify-content: flex-end; margin-top: 20px; }
@@ -69,7 +80,7 @@ dialog h2 { margin-top: 0; font-size: 18px; } dialog .bar { justify-content: fle
 </header>
 <main>
   <div id="message" role="alert"></div>
-  <section id="tab-scan"><div id="results"><p class="empty">L'analyse ne modifie rien. Vous choisissez ensuite ce qu'il faut réparer.</p></div></section>
+  <section id="tab-scan"><div id="progress" hidden><div class="bar"><strong role="status"></strong><span></span></div><progress aria-label="Avancement"></progress><div class="detail"></div><ol></ol></div><div id="results"><p class="empty">L'analyse ne modifie rien. Vous choisissez ensuite ce qu'il faut réparer.</p></div></section>
   <section id="tab-history" hidden></section>
   <section id="tab-report" hidden><div class="bar"><h2>Rapport</h2><button id="copy">Copier</button></div><pre id="report"></pre></section>
 </main>
@@ -155,16 +166,46 @@ function showResults(rep) {
   }
   $("#results").replaceChildren(...out);
 }
+// working shows that something goes on until fn ends. The clock keeps moving
+// even when a step takes long.
+async function working(title, scan, fn) {
+  const box = $("#progress"), bar = box.querySelector("progress"), list = box.querySelector("ol");
+  const name = box.querySelector("strong"), clock = box.querySelector("span"), detail = box.querySelector(".detail");
+  const start = Date.now();
+  let on = true, percent = "";
+  name.textContent = title; detail.textContent = ""; list.replaceChildren(); bar.removeAttribute("value");
+  const tick = () => { clock.textContent = `${percent}${Math.floor((Date.now() - start) / 1000)} s`; };
+  const follow = async () => {
+    while (on) {
+      try {
+        const { data: p } = await api("GET", "progress");
+        if (on && p) {
+          const step = `Étape ${p.step + 1} sur ${p.steps.length} : ${p.steps[p.step]}`;
+          if (name.textContent !== step) name.textContent = step; // read aloud once
+          bar.value = p.done; percent = `${Math.floor(p.done * 100)} % · `;
+          detail.textContent = p.detail || (p.found ? `${p.found} élément${p.found > 1 ? "s" : ""} pour le moment` : "");
+          list.replaceChildren(...p.steps.map((s, i) => el("li", i < p.step ? "done" : i === p.step ? "now" : "", s)));
+          tick();
+        }
+      } catch { /* fn reports it */ }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  };
+  tick(); box.hidden = false; $("#results").hidden = true;
+  const timer = setInterval(tick, 1000);
+  if (scan) follow();
+  try { return await fn(); } finally { on = false; clearInterval(timer); box.hidden = true; $("#results").hidden = false; }
+}
 const doScan = async () => {
-  $("#results").replaceChildren(el("p", "empty", "Analyse en cours…")); findings = []; refresh();
-  showResults((await api("POST", "scan")).data);
+  findings = []; $("#results").replaceChildren(); refresh();
+  showResults((await working("Analyse en cours…", true, () => api("POST", "scan"))).data);
 };
 $("#scan").onclick = () => run(doScan);
 $("#repair").onclick = async () => {
   const ids = [...document.querySelectorAll(".pick:checked")].map((c) => c.id);
   if (!await ask("Réparer la sélection ?", `${ids.length} élément(s) seront modifiés. Tout pourra être annulé depuis l'onglet Quarantaine.`, "Réparer")) return;
   run(async () => {
-    const r = await api("POST", "repair", { ids });
+    const r = await working(confirms ? "Répondez à la question de NetClair, puis patientez…" : "Réparation en cours…", false, () => api("POST", "repair", { ids }));
     if (r.error) { message(r.error, true); return; }
     const failed = r.data.records.filter((x) => x.state !== "done");
     await doScan();

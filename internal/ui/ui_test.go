@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"netclair/internal/fake"
+	"netclair/internal/scan"
 	"netclair/internal/update"
 )
 
@@ -168,5 +169,27 @@ func TestAutomaticUpdate(t *testing.T) {
 	a.Updater.AppVersion = "2.0.0"
 	if restart, err := a.Update(context.Background()); restart || err == nil || !a.Status().Error || a.currentRules().Version != 7 {
 		t.Errorf("erreur de règles cachée : %v %v %+v", restart, err, a.Status())
+	}
+}
+
+// The page can follow a scan while it runs.
+func TestProgress(t *testing.T) {
+	a := newApp(t)
+	h := a.handler(host, "secret")
+	if _, body := call(t, h, "GET", "/api/progress", "", nil); !strings.Contains(body, `"data":null`) {
+		t.Errorf("avant l'analyse : %s", body)
+	}
+	during := ""
+	a.Progress = func(p scan.Progress) {
+		if p.Step == 3 {
+			_, during = call(t, h, "GET", "/api/progress", "", nil)
+		}
+	}
+	a.Scan()
+	if !strings.Contains(during, `"step":3`) || !strings.Contains(during, "Services Windows") {
+		t.Errorf("pendant l'analyse : %s", during)
+	}
+	if _, body := call(t, h, "GET", "/api/progress", "", nil); !strings.Contains(body, `"data":null`) {
+		t.Errorf("après l'analyse : %s", body)
 	}
 }

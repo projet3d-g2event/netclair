@@ -561,3 +561,24 @@ func TestModuleOfFamily(t *testing.T) {
 		}
 	}
 }
+
+// The progress only goes forward, through every step.
+func TestProgress(t *testing.T) {
+	_, sys := fake.Demo()
+	var all []scan.Progress
+	rep := scan.RunWith(sys, rules.Default(), func(p scan.Progress) { all = append(all, p) })
+	step, done, details := -1, 0.0, 0
+	for _, p := range all {
+		if p.Step != step && p.Step != step+1 || p.Done < done || p.Done > 1 {
+			t.Errorf("après l'étape %d (%v) : %+v", step, done, p)
+		}
+		step, done = p.Step, p.Done
+		if p.Detail != "" {
+			details++
+		}
+	}
+	end := all[len(all)-1]
+	if end.Done != 1 || end.Step != len(end.Steps)-1 || end.Found != len(rep.Findings) || details == 0 {
+		t.Errorf("fin : %+v, %d détails", end, details)
+	}
+}

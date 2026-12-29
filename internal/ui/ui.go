@@ -45,6 +45,9 @@ type App struct {
 	// without.
 	Confirm func(text string) bool
 
+	// Progress, if any, follows the scans.
+	Progress func(scan.Progress)
+
 	work sync.Mutex // one scan, repair or update at a time
 
 	mu     sync.Mutex // protects the fields below
@@ -52,6 +55,7 @@ type App struct {
 	report *scan.Report
 	last   *repair.Session
 	status Status
+	scan   *scan.Progress // nil when no scan runs
 }
 
 // Status describes the update state.
@@ -151,10 +155,17 @@ func (a *App) Update(ctx context.Context) (restart bool, err error) {
 func (a *App) Scan() *scan.Report {
 	a.work.Lock()
 	defer a.work.Unlock()
-	rep := scan.Run(a.Sys, a.currentRules())
+	rep := scan.RunWith(a.Sys, a.currentRules(), func(p scan.Progress) {
+		a.mu.Lock()
+		a.scan = &p
+		a.mu.Unlock()
+		if a.Progress != nil {
+			a.Progress(p)
+		}
+	})
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.report = rep
+	a.report, a.scan = rep, nil
 	return rep
 }
 
@@ -331,6 +342,11 @@ func (a *App) handler(host, token string) http.Handler {
 		return map[string]any{"version": a.Version, "demo": a.Demo, "rules": set.Version, "rules_date": set.Date, "update": a.Status(), "confirms": a.Confirm != nil}, nil
 	})
 	api("POST /api/scan", func(*http.Request) (any, error) { return a.Scan(), nil })
+	api("GET /api/progress", func(*http.Request) (any, error) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.scan, nil
+	})
 	api("POST /api/repair", func(r *http.Request) (any, error) {
 		var q struct {
 			IDs []string `json:"ids"`

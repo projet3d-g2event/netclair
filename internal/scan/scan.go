@@ -67,23 +67,25 @@ type scanner struct {
 	avStop   time.Time         // when to stop asking the antivirus
 	avClosed bool
 	avProbed bool // it answered about a program of Windows after a failure
+
+	progress    func(Progress)
+	now         Progress
+	start, size float64 // place of the current function in the scan
 }
 
 // Run scans the machine.
-func Run(sys *sysapi.System, set *rules.Set) *Report {
-	s := &scanner{sys: sys, rules: set, seen: map[string]bool{}, threats: map[string]answer{}, rep: &Report{
+func Run(sys *sysapi.System, set *rules.Set) *Report { return RunWith(sys, set, nil) }
+
+// RunWith is Run, and calls progress, if any, as the scan goes on.
+func RunWith(sys *sysapi.System, set *rules.Set, progress func(Progress)) *Report {
+	s := &scanner{progress: progress, sys: sys, rules: set, seen: map[string]bool{}, threats: map[string]answer{}, rep: &Report{
 		Date: time.Now(), RulesVersion: set.Version,
 		Findings: []Finding{}, Errors: []string{}, Warnings: append([]string{}, sys.Env.Warnings...),
 	}}
 	if sys.Env.Managed {
 		s.rep.Warnings = append(s.rep.Warnings, "Ce PC fait partie d'un domaine : proxy et stratégies sont sans doute voulus par l'entreprise.")
 	}
-	for _, f := range []func(){
-		s.knownItems, s.programs, s.services, s.startup, s.tasks, s.logon, s.diverted, s.internetExplorer, s.proxy, s.hosts, s.dns,
-		s.policies, s.externalExtensions, s.chromium, s.firefox, s.shortcuts, s.downloads,
-	} {
-		f()
-	}
+	s.runSteps()
 	sort.SliceStable(s.rep.Findings, func(i, j int) bool {
 		return s.rep.Findings[i].Level == Detected && s.rep.Findings[j].Level != Detected
 	})
@@ -384,6 +386,7 @@ func (s *scanner) threat(path string) (string, error) {
 	if a, ok := s.threats[key]; ok || s.system(path) || !s.antivirusReady() {
 		return a.threat, a.err
 	}
+	s.tell("Microsoft Defender vérifie " + winpath.Base(path))
 	t, err := s.sys.Antivirus(path)
 	s.threats[key] = answer{threat: t}
 	if err == nil || errors.Is(err, sysapi.ErrNotExist) {
@@ -414,7 +417,8 @@ func (s *scanner) downloads() {
 	if s.fail(err) {
 		return
 	}
-	for _, e := range entries {
+	for i, e := range entries {
+		s.part(i, len(entries))
 		if x := winpath.Ext(e.Name); e.Dir || (x != ".exe" && x != ".msi") {
 			continue
 		}
@@ -433,7 +437,8 @@ func (s *scanner) services() {
 	if s.fail(err) {
 		return
 	}
-	for _, sv := range list {
+	for i, sv := range list {
+		s.part(i, len(list))
 		if sv.Start == sysapi.StartDisabled {
 			continue
 		}

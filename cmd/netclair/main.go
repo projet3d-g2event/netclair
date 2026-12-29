@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"netclair/internal/fake"
 	"netclair/internal/scan"
@@ -83,6 +84,11 @@ func newApp(demo bool) (*ui.App, error) {
 	a := &ui.App{Version: version, Demo: demo, Quit: func() { os.Exit(0) }}
 	if demo {
 		_, a.Sys = fake.Demo()
+		ask := a.Sys.Antivirus
+		a.Sys.Antivirus = func(path string) (string, error) { // as slow as a real one, to show the progress
+			time.Sleep(300 * time.Millisecond)
+			return ask(path)
+		}
 		a.Updater = &update.Client{}
 		a.Load()
 		return a, nil
@@ -223,6 +229,13 @@ func command(name string, args []string) error {
 		fmt.Fprintln(os.Stderr, st.Message)
 	}
 
+	last := -1
+	a.Progress = func(p scan.Progress) {
+		if p.Step != last {
+			last = p.Step
+			fmt.Fprintf(os.Stderr, "[%d/%d] %s\n", p.Step+1, len(p.Steps), p.Steps[p.Step])
+		}
+	}
 	switch name {
 	case "scan":
 		rep := a.Scan()
