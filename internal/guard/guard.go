@@ -17,6 +17,7 @@ type Kind string
 
 const (
 	Move           Kind = "move"            // move Path to the quarantine
+	Block          Kind = "block"           // rename the download Path, so that it cannot be opened
 	RegDelete      Kind = "reg_delete"      // delete the value ValueName of Key
 	RegSet         Kind = "reg_set"         // replace a value of Key with Set
 	RegKeyDelete   Kind = "reg_key_delete"  // delete Key and its subkeys
@@ -46,6 +47,8 @@ func (a Action) String() string {
 	switch a.Kind {
 	case Move:
 		return "Mettre en quarantaine " + a.Path
+	case Block:
+		return "Neutraliser, en le renommant sur place, " + a.Path
 	case RegDelete:
 		return fmt.Sprintf("Supprimer la valeur %s [%s]", a.Key, a.ValueName)
 	case RegSet:
@@ -81,6 +84,8 @@ func Static(sys *sysapi.System, a Action) error {
 	switch a.Kind {
 	case Move:
 		return checkMove(&sys.Env, a.Path)
+	case Block:
+		return checkDownload(&sys.Env, a.Path)
 	case LineRemove:
 		return checkEdit(&sys.Env, a.Path)
 	case LnkArgs:
@@ -110,7 +115,7 @@ func Static(sys *sysapi.System, a Action) error {
 func NoLinks(sys *sysapi.System, a Action) error {
 	p := winpath.Clean(a.Path)
 	switch a.Kind {
-	case Move: // the item itself may be a link: only the link is moved
+	case Move, Block: // the item itself may be a link: only the link is moved
 		p = winpath.Dir(p)
 	case LineRemove, LnkArgs:
 	default:
@@ -206,6 +211,25 @@ func checkMove(env *sysapi.Env, path string) error {
 		return nil
 	}
 	return protected(p)
+}
+
+// checkDownload allows the programs that are directly in the Downloads folder.
+// The user chooses that folder, so it may not be one of the system.
+func checkDownload(env *sysapi.Env, path string) error {
+	p := winpath.Clean(path)
+	if err := validPath(p); err != nil {
+		return err
+	}
+	for _, d := range []string{env.Windows, env.ProgramFiles, env.ProgramFilesX86, env.ProgramData} {
+		if winpath.Within(d, p) {
+			return protected(p)
+		}
+	}
+	rel, ok := winpath.Rel(env.Downloads, p)
+	if x := winpath.Ext(p); !ok || strings.Contains(rel, `\`) || x != ".exe" && x != ".msi" {
+		return protected(p)
+	}
+	return nil
 }
 
 func checkEdit(env *sysapi.Env, path string) error {

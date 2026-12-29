@@ -45,6 +45,8 @@ ne revient pas, sauf si vous déplacez le programme.
   installateurs du dossier Téléchargements. Defender répond sans rien supprimer. Il ne
   signale les programmes indésirables (PUA) que si cette protection est activée ou en mode
   audit dans ses réglages ; NetClair ne les modifie pas.
+  Un téléchargement signalé peut être neutralisé : NetClair le renomme sur place, en
+  `.quarantaine`, pour qu'il ne s'ouvre plus.
 
 NetClair n'envoie aucun fichier ni aucune liste. Defender applique ses propres réglages.
 

@@ -48,10 +48,10 @@ func TestRoundTrip(t *testing.T) {
 	if m.ProxyNotified != 1 {
 		t.Error("Windows n'est pas prévenu du changement de proxy")
 	}
-	// Remaining: the report-only Chrome setting and download, and the scheduled
+	// Remaining: the report-only Chrome setting and the scheduled
 	// task, which the fake disables without editing its file.
 	for _, l := range summary(sys) {
-		if !strings.HasPrefix(l, "Chrome : page d'accueil") && !strings.HasPrefix(l, "Tâche") && !strings.HasPrefix(l, "Fichier signalé") {
+		if !strings.HasPrefix(l, "Chrome : page d'accueil") && !strings.HasPrefix(l, "Tâche") {
 			t.Errorf("reste après réparation : %s", l)
 		}
 	}
@@ -173,5 +173,38 @@ func TestRestoreDoesNotOverwrite(t *testing.T) {
 	}
 	if _, err := e.Restore(`..\..\Windows`, nil); err == nil {
 		t.Error("identifiant de session non vérifié")
+	}
+}
+
+// A download on another drive is renamed in place, and comes back.
+func TestBlockDownload(t *testing.T) {
+	m, sys := fake.New()
+	sys.Env.Downloads = `D:\Downloads`
+	const path = `D:\Downloads\a.exe`
+	m.AddFile(path, "x")
+	f := []scan.Finding{{Title: "a", Actions: []guard.Action{{Kind: guard.Block, Path: path}}}}
+	e := &repair.Engine{Sys: sys}
+	s, err := e.Repair(f)
+	if err != nil || s.Records[0].State != repair.Done {
+		t.Fatalf("réparation : %v %+v", err, s)
+	}
+	list, _ := sys.FS.ReadDir(sys.Env.Downloads)
+	if len(list) != 1 || list[0].Name != "a.exe."+s.ID+".quarantaine" {
+		t.Fatalf("dossier : %+v", list)
+	}
+	// Downloaded again in the meantime: nothing is overwritten.
+	m.AddFile(path, "nouveau")
+	if _, err := e.Restore(s.ID, nil); err == nil {
+		t.Error("le nouveau fichier est écrasé")
+	}
+	again, err := e.Repair(f)
+	if err != nil || again.Records[0].State != repair.Done {
+		t.Fatalf("seconde réparation : %v %+v", err, again)
+	}
+	if _, err := e.Restore(s.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := sys.FS.ReadFile(path); string(b) != "x" {
+		t.Errorf("contenu : %q", b)
 	}
 }

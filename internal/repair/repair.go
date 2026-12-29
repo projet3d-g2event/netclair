@@ -67,7 +67,12 @@ func (e *Engine) root() string { return winpath.Join(e.Sys.Env.DataDir(), "Quara
 
 func (e *Engine) dir(s *Session) string { return winpath.Join(e.root(), s.ID) }
 
+// item is where the file or folder of r goes.
 func (e *Engine) item(s *Session, r *Record) string {
+	if r.Action.Kind == guard.Block {
+		// Downloads can be large and on another drive: they stay in place.
+		return r.Action.Path + "." + s.ID + ".quarantaine"
+	}
 	return winpath.Join(e.dir(s), fmt.Sprintf("%03d", r.ID))
 }
 
@@ -179,9 +184,16 @@ func (e *Engine) apply(s *Session, r *Record) error {
 		return e.save(s)
 	}
 	switch a.Kind {
-	case guard.Move:
-		if _, err := sys.FS.Stat(a.Path); err != nil {
+	case guard.Move, guard.Block:
+		entry, err := sys.FS.Stat(a.Path)
+		if err != nil {
 			return err
+		}
+		if a.Kind == guard.Block && entry.Dir {
+			return errChanged
+		}
+		if _, err := sys.FS.Stat(e.item(s, r)); err == nil {
+			return fmt.Errorf("%s existe déjà", e.item(s, r))
 		}
 		if err := begin(); err != nil {
 			return err
@@ -437,7 +449,7 @@ func (e *Engine) undo(s *Session, r *Record) error {
 		return err
 	}
 	switch a.Kind {
-	case guard.Move:
+	case guard.Move, guard.Block:
 		src := e.item(s, r)
 		if _, err := sys.FS.Stat(src); errors.Is(err, sysapi.ErrNotExist) && r.State == Pending {
 			return nil // the move never happened

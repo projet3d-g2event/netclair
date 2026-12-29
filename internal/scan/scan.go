@@ -351,7 +351,7 @@ func (s *scanner) system(path string) bool {
 }
 
 // antivirusTime limits what the antivirus adds to a scan.
-const antivirusTime = 90 * time.Second
+const antivirusTime = 5 * time.Minute
 
 func (s *scanner) closeAntivirus(why string) {
 	s.avClosed = true
@@ -368,7 +368,7 @@ func (s *scanner) antivirusReady() bool {
 	case s.avStop.IsZero():
 		s.avStop = time.Now().Add(antivirusTime)
 	case time.Now().After(s.avStop):
-		s.closeAntivirus("incomplète : elle prenait trop de temps.")
+		s.closeAntivirus("incomplète : après 5 minutes, les fichiers restants n'ont pas été vérifiés.")
 	}
 	return !s.avClosed
 }
@@ -427,7 +427,8 @@ func (s *scanner) downloads() {
 		s.fail(err)
 		if threat != "" {
 			s.add(Finding{Category: "Téléchargements", Level: Check, Title: "Fichier signalé : " + e.Name, Detail: path,
-				Advice: "Microsoft Defender y voit " + threat + ". Ne l'ouvrez pas, et supprimez-le si vous n'en avez pas besoin."})
+				Advice:  "Microsoft Defender y voit " + threat + ". Ne l'ouvrez pas. NetClair peut le renommer pour qu'il ne s'ouvre plus. Vous pourrez ensuite le supprimer.",
+				Actions: []guard.Action{{Kind: guard.Block, Path: path}}})
 		}
 	}
 }

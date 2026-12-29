@@ -307,7 +307,11 @@ func TestScanAsksDefender(t *testing.T) {
 	if sys.Env.Downloads == "" {
 		t.Error("dossier Téléchargements introuvable")
 	}
-	sys.Env.Downloads = t.TempDir()
+	dir, err := sys.FS.RealPath(t.TempDir()) // without short names
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys.Env.Downloads = dir
 	p := filepath.Join(sys.Env.Downloads, "essai.exe")
 	eicar := strings.NewReplacer("1", "EICAR", "2", "ANTIVIRUS").Replace(`X5O!P%@AP[4\PZX54(P^)7CC)7}$1-STANDARD-2-TEST-FILE!$H+H*`)
 	if err := os.WriteFile(p, []byte(eicar), 0o644); err != nil {
@@ -319,6 +323,21 @@ func TestScanAsksDefender(t *testing.T) {
 	rep := scan.Run(sys, rules.Default())
 	for _, f := range rep.Findings {
 		if f.Title == "Fichier signalé : essai.exe" && strings.Contains(f.Advice, "EICAR") {
+			sys.Env.ProgramData = t.TempDir()
+			e := &repair.Engine{Sys: sys}
+			s, err := e.Repair([]scan.Finding{f})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(p); s.Records[0].State != repair.Done || !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("neutralisation : %s %v", s.Text(), err)
+			}
+			if _, err := e.Restore(s.ID, nil); err != nil {
+				t.Error(err)
+			}
+			if _, err := os.Stat(p); err != nil {
+				t.Error(err)
+			}
 			return
 		}
 	}

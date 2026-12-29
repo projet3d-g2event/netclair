@@ -191,3 +191,30 @@ func TestNamedValues(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloads(t *testing.T) {
+	for _, c := range []struct {
+		dir, path string
+		want      bool
+	}{
+		{`D:\Downloads`, `D:\Downloads\a.exe`, true},
+		{`D:\Downloads`, `d:/downloads/A.MSI`, true},
+		{`C:\Users\Demo\Downloads`, `C:\Users\Demo\Downloads\a.exe`, true},
+		{`D:\Downloads`, `D:\Downloads\a.pdf`, false},
+		{`D:\Downloads`, `D:\Downloads\x\a.exe`, false},
+		{`D:\Downloads`, `D:\Downloads\..\a.exe`, false},
+		{`D:\Downloads`, `D:\Downloads`, false},
+		{`D:\Downloads`, `D:\Downloads\a.exe:b.exe`, false},
+		{`D:\Downloads`, `C:\a.exe`, false},
+		{`C:\Windows`, `C:\Windows\explorer.exe`, false},
+		{`C:\Program Files\X`, `C:\Program Files\X\a.exe`, false},
+		{`\\serveur\partage`, `\\serveur\partage\a.exe`, false},
+		{``, `D:\a.exe`, false},
+	} {
+		_, sys := fake.New()
+		sys.Env.Downloads = c.dir
+		if err := guard.Static(sys, guard.Action{Kind: guard.Block, Path: c.path}); (err == nil) != c.want {
+			t.Errorf("%s dans %q : %v, attendu %v", c.path, c.dir, err, c.want)
+		}
+	}
+}

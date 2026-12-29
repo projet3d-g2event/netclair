@@ -57,7 +57,7 @@ func TestDemoMachine(t *testing.T) {
 		if f.Level != level {
 			t.Errorf("%s : niveau %s, attendu %s", f.Title, f.Level, level)
 		}
-		if len(f.Actions) == 0 && f.Category != "Réglages de navigateur" && f.Category != "Téléchargements" {
+		if len(f.Actions) == 0 && f.Category != "Réglages de navigateur" {
 			t.Errorf("%s : non réparable : %s", f.Title, f.Advice)
 		}
 		delete(want, f.Title)
