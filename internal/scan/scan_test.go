@@ -29,6 +29,7 @@ func TestDemoMachine(t *testing.T) {
 		"Lancé au démarrage : Updater":                                      scan.Check,
 		"Lancé au démarrage : PromoHelper":                                  scan.Check,
 		"Fichier signalé : JeuGratuit_Setup.exe":                            scan.Check,
+		"Fichier signalé : maj.exe":                                         scan.Check,
 		"Proxy activé":                                                      scan.Check,
 		"Site de sécurité bloqué : www.malwarebytes.com":                    scan.Check,
 		"Site redirigé : www.example.org":                                   scan.Check,
@@ -580,5 +581,36 @@ func TestProgress(t *testing.T) {
 	end := all[len(all)-1]
 	if end.Done != 1 || end.Step != len(end.Steps)-1 || end.Found != len(rep.Findings) || details == 0 {
 		t.Errorf("fin : %+v, %d détails", end, details)
+	}
+}
+
+// Programs of the temporary and data folders are checked, except those of
+// Windows, of NetClair, and those too deep.
+func TestDataFolders(t *testing.T) {
+	m, sys := fake.New()
+	env := &sys.Env
+	want := []string{
+		env.Temp + `\nsx1.tmp\a.exe`, env.LocalAppData + `\X\Application\1.0\a.exe`, env.AppData + `\a.vbs`,
+		env.LocalLow + `\X\a.exe`, env.ProgramData + `\X\a.scr`, env.Windows + `\Temp\a.exe`,
+	}
+	for _, p := range append([]string{
+		env.ProgramData + `\Microsoft\X\a.exe`, env.DataDir() + `\Quarantine\a.exe`, env.LocalAppData + `\Packages\X\a.exe`,
+		env.LocalAppData + `\1\2\3\4\a.exe`, env.AppData + `\X\a.txt`,
+	}, want...) {
+		m.AddFile(p, "x")
+		m.Threats[strings.ToLower(p)] = badThreat
+	}
+	rep := scan.Run(sys, rules.Default())
+	var got []string
+	for _, f := range rep.Findings {
+		if len(f.Actions) != 1 || f.Level != scan.Check {
+			t.Errorf("%s : %+v", f.Detail, f)
+		}
+		got = append(got, f.Detail)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("trouvé %q, attendu %q", got, want)
 	}
 }

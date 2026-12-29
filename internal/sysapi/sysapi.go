@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"netclair/internal/winpath"
@@ -33,6 +34,8 @@ const (
 type Entry struct {
 	Name string
 	Dir  bool
+	Link bool      // a link, a junction or another special file; set by ReadDir
+	Time time.Time // last change, when known; set by ReadDir
 }
 
 // FS gives access to files. Paths are absolute Windows paths. Edit, Move and

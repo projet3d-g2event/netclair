@@ -29,6 +29,9 @@ func Demo() (*Machine, *sysapi.System) {
 	m.AddFile(setup, "demo")
 	m.AddFile(`C:\Users\Demo\Downloads\facture.exe`, "demo")
 	m.Threats[low(setup)] = "PUA:Win32/Demo"
+	const hidden = `C:\ProgramData\PromoData\bin\maj.exe`
+	m.AddFile(hidden, "demo")
+	m.Threats[low(hidden)] = "Adware:Win32/Demo"
 	const helper = `C:\Program Files\PromoHelper\promo.exe`
 	m.AddFile(helper, "demo")
 	m.Threats[low(helper)] = "Adware:Win32/Demo"

@@ -291,7 +291,11 @@ func (files) ReadDir(p string) ([]sysapi.Entry, error) {
 	}
 	out := make([]sysapi.Entry, len(list))
 	for i, e := range list {
-		out[i] = sysapi.Entry{Name: e.Name(), Dir: e.IsDir()} // false for a junction: never followed
+		// Dir is false for a junction: never followed.
+		out[i] = sysapi.Entry{Name: e.Name(), Dir: e.IsDir(), Link: !e.IsDir() && !e.Type().IsRegular()}
+		if info, err := e.Info(); err == nil {
+			out[i].Time = info.ModTime()
+		}
 	}
 	return out, nil
 }

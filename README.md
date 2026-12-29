@@ -42,10 +42,11 @@ ne revient pas, sauf si vous déplacez le programme.
   des erreurs.
 - **Microsoft Defender**, s'il est actif sur le PC : NetClair lui demande son avis sur les
   programmes lancés au démarrage, les services, les tâches planifiées et les
-  installateurs du dossier Téléchargements. Defender répond sans rien supprimer. Il ne
+  programmes des dossiers Téléchargements, temporaires, AppData et ProgramData (jusqu'à
+  trois sous-dossiers, les plus récents d'abord). Defender répond sans rien supprimer. Il ne
   signale les programmes indésirables (PUA) que si cette protection est activée ou en mode
   audit dans ses réglages ; NetClair ne les modifie pas.
-  Un téléchargement signalé peut être neutralisé : NetClair le renomme sur place, en
+  Un tel fichier signalé peut être neutralisé : NetClair le renomme sur place, en
   `.quarantaine`, pour qu'il ne s'ouvre plus.
 
 NetClair n'envoie aucun fichier ni aucune liste. Defender applique ses propres réglages.

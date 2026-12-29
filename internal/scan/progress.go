@@ -25,6 +25,7 @@ func (s *scanner) steps() []step {
 		{"Navigateurs", []func(){s.policies, s.externalExtensions, s.chromium, s.firefox}},
 		{"Raccourcis", []func(){s.shortcuts}},
 		{"Téléchargements", []func(){s.downloads}},
+		{"Dossiers temporaires, AppData et ProgramData", []func(){s.dataFolders}},
 	}
 }
 

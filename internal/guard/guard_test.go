@@ -210,11 +210,43 @@ func TestDownloads(t *testing.T) {
 		{`C:\Program Files\X`, `C:\Program Files\X\a.exe`, false},
 		{`\\serveur\partage`, `\\serveur\partage\a.exe`, false},
 		{``, `D:\a.exe`, false},
+		{``, `C:\Users\Demo\AppData\Local\Temp\x\y\a.exe`, true},
+		{``, `C:\Windows\Temp\a.ps1`, true},
+		{``, `C:\Windows\Temp\..\a.exe`, false},
+		{``, `C:\Windows\Temp`, false},
+		{``, `C:\ProgramData\X\a.exe`, true},
+		{``, `C:\ProgramData\Microsoft\Windows Defender\a.exe`, false},
+		{``, `C:\ProgramData\NetClair\a.exe`, false},
+		{``, `C:\ProgramData\Package Cache\a.exe`, false},
+		{``, `C:\Users\Demo\AppData\Roaming\X\a.vbs`, true},
+		{``, `C:\Users\Demo\AppData\Local\Packages\X\a.exe`, false},
+		{``, `C:\Users\Demo\AppData\Local\X\a.dat`, false},
+		{``, `C:\Users\Autre\AppData\Local\X\a.exe`, false},
 	} {
 		_, sys := fake.New()
 		sys.Env.Downloads = c.dir
 		if err := guard.Static(sys, guard.Action{Kind: guard.Block, Path: c.path}); (err == nil) != c.want {
 			t.Errorf("%s dans %q : %v, attendu %v", c.path, c.dir, err, c.want)
+		}
+	}
+}
+
+// The user can point TEMP anywhere: it must not open the rest of the disk.
+func TestTempFolder(t *testing.T) {
+	for _, c := range []struct {
+		temp, path string
+		want       bool
+	}{
+		{`D:\Temp`, `D:\Temp\x\a.exe`, true},
+		{`C:\Users`, `C:\Users\Autre\a.exe`, false},
+		{`C:\Windows`, `C:\Windows\explorer.exe`, false},
+		{`C:\Program Files`, `C:\Program Files\X\a.exe`, false},
+		{`C:`, `C:\X\a.exe`, false},
+	} {
+		_, sys := fake.New()
+		sys.Env.Temp = c.temp
+		if err := guard.Static(sys, guard.Action{Kind: guard.Block, Path: c.path}); (err == nil) != c.want {
+			t.Errorf("%s avec TEMP=%s : %v, attendu %v", c.path, c.temp, err, c.want)
 		}
 	}
 }

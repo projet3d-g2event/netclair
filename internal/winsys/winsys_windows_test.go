@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
@@ -457,6 +458,24 @@ func TestRepairRegistry(t *testing.T) {
 	for _, v := range values {
 		if got, err := sys.Reg.GetValue(v.k, v.v.Name); err != nil || got.Text() != program {
 			t.Errorf("%s [%s] non restauré : %q %v", v.k, v.v.Name, got.Text(), err)
+		}
+	}
+}
+
+func TestReadDir(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "dossier"), 0o755)
+	os.WriteFile(filepath.Join(dir, "fichier"), nil, 0o644)
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(dir, "jonction"), dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	list, err := files{}.ReadDir(dir)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("%v %+v", err, list)
+	}
+	for _, e := range list {
+		if e.Dir != (e.Name == "dossier") || e.Link != (e.Name == "jonction") || time.Since(e.Time).Abs() > time.Hour {
+			t.Errorf("%+v", e)
 		}
 	}
 }

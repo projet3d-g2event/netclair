@@ -17,7 +17,7 @@ type Kind string
 
 const (
 	Move           Kind = "move"            // move Path to the quarantine
-	Block          Kind = "block"           // rename the download Path, so that it cannot be opened
+	Block          Kind = "block"           // rename the program Path, so that it cannot be opened
 	RegDelete      Kind = "reg_delete"      // delete the value ValueName of Key
 	RegSet         Kind = "reg_set"         // replace a value of Key with Set
 	RegKeyDelete   Kind = "reg_key_delete"  // delete Key and its subkeys
@@ -85,7 +85,7 @@ func Static(sys *sysapi.System, a Action) error {
 	case Move:
 		return checkMove(&sys.Env, a.Path)
 	case Block:
-		return checkDownload(&sys.Env, a.Path)
+		return checkBlock(&sys.Env, a.Path)
 	case LineRemove:
 		return checkEdit(&sys.Env, a.Path)
 	case LnkArgs:
@@ -213,23 +213,53 @@ func checkMove(env *sysapi.Env, path string) error {
 	return protected(p)
 }
 
-// checkDownload allows the programs that are directly in the Downloads folder.
-// The user chooses that folder, so it may not be one of the system.
-func checkDownload(env *sysapi.Env, path string) error {
+var programExts = set(".exe", ".msi", ".scr", ".com", ".pif", ".bat", ".cmd", ".vbs", ".vbe", ".jse", ".wsf", ".hta", ".ps1")
+
+// IsProgram reports whether Windows runs a file with this name.
+func IsProgram(name string) bool { return programExts[winpath.Ext(name)] }
+
+// Kept reports whether first, a folder directly below AppData or ProgramData,
+// belongs to Windows, to its applications or to NetClair.
+func Kept(first string) bool {
+	first = strings.ToLower(first)
+	return first == "packages" || first == "package cache" || first == "netclair" ||
+		strings.HasPrefix(first, "microsoft") || strings.HasPrefix(first, "windows")
+}
+
+// checkBlock allows the programs that are directly in the Downloads folder, or
+// anywhere in the temporary and data folders. The user chooses some of these
+// folders, so those of the system are refused first.
+func checkBlock(env *sysapi.Env, path string) error {
 	p := winpath.Clean(path)
 	if err := validPath(p); err != nil {
 		return err
 	}
-	for _, d := range []string{env.Windows, env.ProgramFiles, env.ProgramFilesX86, env.ProgramData} {
+	if !IsProgram(p) {
+		return protected(p)
+	}
+	if _, ok := winpath.Rel(winpath.Join(env.Windows, "Temp"), p); ok {
+		return nil
+	}
+	for _, d := range []string{env.Windows, env.ProgramFiles, env.ProgramFilesX86} {
 		if winpath.Within(d, p) {
 			return protected(p)
 		}
 	}
-	rel, ok := winpath.Rel(env.Downloads, p)
-	if x := winpath.Ext(p); !ok || strings.Contains(rel, `\`) || x != ".exe" && x != ".msi" {
-		return protected(p)
+	for _, d := range []string{env.LocalLow, env.LocalAppData, env.AppData, env.ProgramData} {
+		if rel, ok := winpath.Rel(d, p); ok {
+			if first, _, deeper := strings.Cut(rel, `\`); deeper && Kept(first) {
+				return protected(p)
+			}
+			return nil
+		}
 	}
-	return nil
+	if _, ok := winpath.Rel(env.Temp, p); ok && !winpath.Within(env.Temp, env.Profile) {
+		return nil
+	}
+	if rel, ok := winpath.Rel(env.Downloads, p); ok && !strings.Contains(rel, `\`) {
+		return nil
+	}
+	return protected(p)
 }
 
 func checkEdit(env *sysapi.Env, path string) error {

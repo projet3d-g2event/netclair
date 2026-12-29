@@ -66,6 +66,7 @@ type scanner struct {
 	threats  map[string]answer // antivirus answers, by lower-case path
 	avStop   time.Time         // when to stop asking the antivirus
 	avClosed bool
+	avLate   bool // no time left for the current step
 	avProbed bool // it answered about a program of Windows after a failure
 
 	progress    func(Progress)
@@ -350,7 +351,8 @@ func (s *scanner) system(path string) bool {
 		(winpath.Same(dir, winpath.Join(s.sys.Env.Windows, "System32")) || winpath.Same(dir, winpath.Join(s.sys.Env.Windows, "SysWOW64")))
 }
 
-// antivirusTime limits what the antivirus adds to a scan.
+// antivirusTime limits what the antivirus adds to a scan. The search of the
+// data folders has as much again.
 const antivirusTime = 5 * time.Minute
 
 func (s *scanner) closeAntivirus(why string) {
@@ -367,10 +369,12 @@ func (s *scanner) antivirusReady() bool {
 		s.closeAntivirus("non disponible.")
 	case s.avStop.IsZero():
 		s.avStop = time.Now().Add(antivirusTime)
-	case time.Now().After(s.avStop):
-		s.closeAntivirus("incomplète : après 5 minutes, les fichiers restants n'ont pas été vérifiés.")
+	case !s.avLate && time.Now().After(s.avStop):
+		s.avLate = true
+		s.rep.Warnings = append(s.rep.Warnings, fmt.Sprintf("Vérification par Microsoft Defender incomplète : après %d minutes, à l'étape « %s », les fichiers restants n'ont pas été vérifiés.",
+			int(antivirusTime.Minutes()), s.now.Steps[s.now.Step]))
 	}
-	return !s.avClosed
+	return !s.avClosed && !s.avLate
 }
 
 // answer is what the antivirus said about a file, or why it could not.
@@ -404,33 +408,6 @@ func (s *scanner) threat(path string) (string, error) {
 	err = fmt.Errorf("non vérifié par Microsoft Defender : %s : %w", path, err)
 	s.threats[key] = answer{err: err}
 	return "", err
-}
-
-// downloads reports the installers that the antivirus knows. It runs last: it
-// is the least urgent use of the antivirus.
-func (s *scanner) downloads() {
-	dir := s.sys.Env.Downloads
-	if dir == "" {
-		return
-	}
-	entries, err := s.sys.FS.ReadDir(dir)
-	if s.fail(err) {
-		return
-	}
-	for i, e := range entries {
-		s.part(i, len(entries))
-		if x := winpath.Ext(e.Name); e.Dir || (x != ".exe" && x != ".msi") {
-			continue
-		}
-		path := winpath.Join(dir, e.Name)
-		threat, err := s.threat(path)
-		s.fail(err)
-		if threat != "" {
-			s.add(Finding{Category: "Téléchargements", Level: Check, Title: "Fichier signalé : " + e.Name, Detail: path,
-				Advice:  "Microsoft Defender y voit " + threat + ". Ne l'ouvrez pas. NetClair peut le renommer pour qu'il ne s'ouvre plus. Vous pourrez ensuite le supprimer.",
-				Actions: []guard.Action{{Kind: guard.Block, Path: path}}})
-		}
-	}
 }
 
 func (s *scanner) services() {
